@@ -3,11 +3,14 @@ function showPanel(name, focus) {
         document.getElementById(key + 'Panel').style.display = key === name ? 'block' : 'none';
         document.getElementById(key + 'Tab').setAttribute('aria-pressed', String(key === name));
     });
-    if (focus !== false) document.getElementById({
+    if (focus === false) return;
+    var measure = name === 'calibration' && document.getElementById('calibrateOverlap');
+    var firstControl = {
         overview: 'start',
         receiver: 'receiver',
-        calibration: 'calibrate'
-    } [name]).focus();
+        calibration: measure && !measure.disabled && measure.style.display !== 'none' ? 'calibrateOverlap' : 'calibrate'
+    };
+    document.getElementById(firstControl[name]).focus();
 }
 ['overview', 'receiver', 'calibration'].forEach(function(name) {
     document.getElementById(name + 'Tab').onclick = function() {

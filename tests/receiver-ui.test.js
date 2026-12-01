@@ -2,17 +2,69 @@
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const ids=['reloadService','versionWarning','host','port','piccapPort','captureInterval','blackCutoff','receiver','output','token','clearToken','endpoint','handover','autostart','error','status','regions','start','stop','refresh','saveTarget','testConnection','testResult','diagnostics','profile','geometry','customEditor','customProfile','saveProfile','profileStatus','calibrate','validateCalibration','cancelCalibration','editProfile','customProfileField','overviewTab','receiverTab','calibrationTab','calibrationShortcut','hostField','portField','piccapPortField','captureIntervalField','blackCutoffField','tokenField','grantRoot','rootHint'];
 const elements={};
-ids.push('blackBarDetection');
-ids.forEach(id=>elements[id]={value:'',textContent:'',disabled:false,checked:false,attributes:{},style:{},addEventListener(){},focus(){},appendChild(){},setAttribute(k,v){this.attributes[k]=v;},getAttribute(k){return this.attributes[k];}});
+ids.push('blackBarDetection', 'spatialCalibrationHint', 'calibrateOverlap', 'wizardStatus');
+ids.forEach(id=>elements[id]={value:'',textContent:'',disabled:false,checked:false,attributes:{},style:{},addEventListener(){},focus(){receiverDocument.activeElement=this;},appendChild(){},setAttribute(k,v){this.attributes[k]=v;},removeAttribute(k){delete this.attributes[k];},getAttribute(k){return this.attributes[k];}});
 const requests=[];
 const status={returnValue:true,version:'0.9.0',host:'127.0.0.1',port:19444,piccapPort:19400,receiver:'HyperHDR',tokenSet:true,piccapInstalled:true,autostart:true,captureState:'Histogram',playbackProtection:'protected',connectionTest:{state:'Passed',ledCount:120,elapsedMs:300,error:''},uid:0,calibrationProfile:'auto',effectiveCalibration:'g4',tvModel:'OLED65G42LW.DEUQLJP',customModel:'',customPoints:[]};
 class Bridge {
- call(uri,data){const args=JSON.parse(data);requests.push({uri,data:args});if(uri.endsWith('/blackBarDetection'))status.blackBarDetection=args.enabled;this.onservicecallback(JSON.stringify(uri.endsWith('/status')?status:{returnValue:true}));}
+ call(uri,data){
+  const args=JSON.parse(data);
+  requests.push({uri,data:args});
+  if(uri.endsWith('/blackBarDetection'))status.blackBarDetection=args.enabled;
+  if(uri.endsWith('/calibration') && args.response){
+   status.calibrationProfile='measured';
+   status.effectiveCalibration='measured';
+  }
+  this.onservicecallback(JSON.stringify(uri.endsWith('/status')?status:{returnValue:true}));
+ }
  cancel(){}
 }
 let controls;
-const context={PalmServiceBridge:Bridge,document:{getElementById:id=>elements[id],createElement:()=>({style:{}})},window:{},setTimeout:()=>1,clearTimeout(){},setInterval(){},setupRemoteNavigation(list){controls=list;}};
+const receiverDocument={getElementById:id=>elements[id],createElement:()=>({style:{}})};
+const context={PalmServiceBridge:Bridge,document:receiverDocument,window:{},setTimeout:()=>1,clearTimeout(){},setInterval(){},setupRemoteNavigation(list){controls=list;}};
 vm.runInNewContext(fs.readFileSync('app/app.js','utf8'),context);
+assert(elements.spatialCalibrationHint.hidden);
+assert(controls.includes(elements.calibrationShortcut));
+assert(controls.includes(elements.calibrateOverlap));
+const g4Model=status.tvModel;
+status.tvModel='';
+status.effectiveCalibration='average';
+context.display(status);
+assert(elements.spatialCalibrationHint.hidden);
+
+status.tvModel='OLED65C6PSA';
+status.responseCalibrationSupported=true;
+context.display(status);
+assert(!elements.spatialCalibrationHint.hidden);
+assert.equal(elements.calibrationShortcut.textContent,'Set up spatial lighting');
+assert.equal(elements.calibrationShortcut.getAttribute('aria-describedby'),'spatialCalibrationHint');
+assert.equal(elements.calibrateOverlap.style.display,'inline-block');
+
+status.calibrationProfile='average';
+context.display(status);
+assert(elements.spatialCalibrationHint.hidden);
+assert.equal(elements.calibrationShortcut.getAttribute('aria-describedby'),undefined);
+
+status.calibrationProfile='auto';
+context.display(status);
+context.profile='measured';
+context.profileDirty=true;
+const response=Array.from({length:33},(_,row)=>Array.from({length:16},(_,region)=>region===row%16?1000:0));
+context.pendingResponse={responseModel:status.tvModel,response};
+elements.saveProfile.focus();
+elements.saveProfile.onclick();
+const savedMeasurement=requests.find(request=>request.uri.endsWith('/calibration') && request.data.profile==='measured');
+assert.equal(savedMeasurement.data.responseModel,'OLED65C6PSA');
+assert.deepEqual(savedMeasurement.data.response,response);
+assert.equal(context.pendingResponse,null);
+assert(elements.spatialCalibrationHint.hidden);
+assert(elements.wizardStatus.textContent.includes('Validate profile'));
+assert.strictEqual(receiverDocument.activeElement,elements.validateCalibration);
+
+status.calibrationProfile='auto';
+status.effectiveCalibration='g4';
+status.tvModel=g4Model;
+context.display(status);
 assert(elements.blackBarDetection.disabled);
 status.blackBarDetectionWritable=true;status.blackBarDetection=true;context.display(status);
 assert(controls.includes(elements.blackBarDetection) && !elements.blackBarDetection.disabled);

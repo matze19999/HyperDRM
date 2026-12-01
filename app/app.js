@@ -15,7 +15,7 @@ function checkServiceVersion(result) {
     warning.style.display = versionCompatible ? 'none' : 'block';
     document.getElementById('reloadService').style.display = versionCompatible ? 'none' : 'inline-block';
     warning.textContent = versionCompatible ? '' : 'App ' + HYPERDRM_APP_VERSION + ' / service ' + (result.version || 'unknown') + '. The installed service does not match this app. Finish the update, then select Reload service before changing settings. Reloading briefly stops ambient lighting.';
-    ['start', 'autostart', 'handover', 'saveTarget', 'testConnection', 'calibrate', 'validateCalibration', 'saveProfile'].forEach(function(id) {
+    ['start', 'autostart', 'handover', 'saveTarget', 'testConnection', 'calibrateOverlap', 'calibrate', 'validateCalibration', 'saveProfile'].forEach(function(id) {
         var button = document.getElementById(id);
         if (!versionCompatible) {
             button.versionBlocked = true;
@@ -156,7 +156,16 @@ function display(result) {
         if (result.customRectangles && result.customRectangles.length) stored.rectangles = result.customRectangles;
         document.getElementById('customProfile').value = JSON.stringify(stored, null, 2);
     }
-    if (result.effectiveCalibration) document.getElementById('profileStatus').textContent = 'TV: ' + (result.tvModel || 'Unknown') + ' · Active profile: ' + profileNames[result.effectiveCalibration] + (result.effectiveCalibration === 'custom' ? ' · ' + geometryNames[result.spatialGeometry === 'rectangles' ? 'rectangles' : 'rim'] : '') + (result.effectiveCalibration === 'average' ? ' · Spatial calibration needed for this model' : '');
+    var needsSpatialCalibration = result.returnValue !== false && !!result.tvModel &&
+        result.calibrationProfile === 'auto' && result.effectiveCalibration === 'average';
+    if (result.effectiveCalibration) document.getElementById('profileStatus').textContent = 'TV: ' + (result.tvModel || 'Unknown') + ' · Active profile: ' + profileNames[result.effectiveCalibration] + (result.effectiveCalibration === 'custom' ? ' · ' + geometryNames[result.spatialGeometry === 'rectangles' ? 'rectangles' : 'rim'] : '') + (needsSpatialCalibration ? ' · Spatial calibration needed for this model' : '');
+    document.getElementById('spatialCalibrationHint').hidden = !needsSpatialCalibration;
+    var calibrationShortcut = document.getElementById('calibrationShortcut');
+    calibrationShortcut.textContent = needsSpatialCalibration ? 'Set up spatial lighting' : 'Auto Calibration';
+    if (needsSpatialCalibration)
+        calibrationShortcut.setAttribute('aria-describedby', 'spatialCalibrationHint');
+    else
+        calibrationShortcut.removeAttribute('aria-describedby');
 
     if (result.host && !targetDirty) {
         document.getElementById('host').value = result.host;
@@ -491,7 +500,13 @@ document.getElementById('saveProfile').onclick = function() {
             return;
         }
         profileDirty = false;
-        if (data.response) pendingResponse = null;
+        if (data.response) {
+            pendingResponse = null;
+            document.getElementById('wizardStatus').textContent =
+                'Spatial profile saved. Use Validate profile to check that the corners match your LED layout.';
+            if (document.activeElement === button || document.activeElement === document.body)
+                document.getElementById('validateCalibration').focus();
+        }
         call('status', display);
     }, data);
 };

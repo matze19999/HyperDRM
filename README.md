@@ -214,6 +214,8 @@ While a capture session runs, a separate nonblocking authenticated JSON connecti
 
 In **TV calibration**, choose **Measure LED positions** and keep the test video full-screen. The wizard measures 28 edge positions and five interior positions using the TV's native histogram capture. It checks five separate fields before offering **Save profile**. The independent fields use different positions and colors. A failed measurement leaves the saved profile active.
 
+When **Auto** uses average colors, Overview explains why all LEDs receive the same color. Select **Set up spatial lighting** to reach the measurement. After saving, run **Validate profile** to check that the LED layout in Hyperion or HyperHDR matches the four corners.
+
 **Measured LED positions** uses the measured response on that exact TV model with HyperHDR or Hyperion. **Auto** prefers that profile, then an exact custom model profile, then the built-in G4 profile. Uncalibrated TVs use average colors if there is no suitable model profile. The TV needs a supported webOS histogram API that exposes spatial regions. Whole-screen histograms cannot measure separate LED positions.
 
 Custom imports accept measured model JSON with 2-16 sorted clockwise perimeter points and histogram region indices 0-15. Profiles persist privately in the own service container and apply to the current session without restarting capture. See [profile format and calibration guidance](profiles/README.md). Only G4 hardware has been validated by the developer; the LG OLED55C3LA community report above does not validate a spatial profile. Importing a profile does not guarantee histogram support on another TV. Color calibration remains in Hyperion/HyperHDR.

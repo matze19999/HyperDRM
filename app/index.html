@@ -17,6 +17,8 @@ nav{border-bottom:1px solid #456185;padding-bottom:10px;margin-bottom:18px}nav b
 #cancelCalibration:not(:disabled){display:block;position:fixed;right:24px;top:24px;z-index:101;font-size:20px;opacity:.65}
 #calibrationVideo{display:none;position:fixed;inset:0;width:100vw;height:100vh;object-fit:fill;background:black;z-index:100}
 .steps{display:flex;gap:24px;flex-wrap:wrap}.steps p{flex:1;min-width:260px;color:#c0cbe0}.steps strong{display:block;color:#fff;margin-bottom:6px}
+#spatialCalibrationHint{border-left:4px solid #66ddff;padding-left:16px}
+#spatialCalibrationHint:not([hidden]) + button{background:#126b85;border-color:#66ddff}
 </style>
 <h1><img src="logo.png" alt="" width="76" height="76">HyperDRM</h1>
 <nav aria-label="App sections"><button id="overviewTab" aria-pressed="true">Overview</button><button id="receiverTab" aria-pressed="false">Receiver</button><button id="calibrationTab" aria-pressed="false">Calibration</button></nav>
@@ -28,7 +30,8 @@ nav{border-bottom:1px solid #456185;padding-bottom:10px;margin-bottom:18px}nav b
 <fieldset><legend>Automatic operation</legend><button id="autostart" role="switch" aria-checked="false">Autostart: Off</button><button id="handover" role="switch" aria-checked="false" disabled>Auto PicCap: Off</button>
 <button id="sourceMode">Source mode: Auto</button>
 <p><small>Autostart retries until the receiver is available. Auto PicCap uses PicCap for unprotected playback and HyperDRM for protected playback. Keep PicCap's own autostart off.</small></p></fieldset>
-<button id="calibrationShortcut">Auto Calibration</button><small>Measure a spatial profile for your TV.</small>
+<p id="spatialCalibrationHint" role="status" hidden><strong>Spatial calibration needed</strong><br><small>Auto uses the same average color for all LEDs during HyperDRM capture. Measure your TV’s response so each LED can follow its area of the screen.</small></p>
+<button id="calibrationShortcut">Auto Calibration</button>
 <p><small id="endpoint">Priority 149</small></p><div id="regions" aria-label="Histogram colors"></div>
 <p><small>Adjust brightness, saturation and normal smoothing in Hyperion or HyperHDR.</small></p><small id="diagnostics"></small><p><small id="captureTiming"></small></p>
 </section>

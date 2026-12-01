@@ -9,7 +9,7 @@ function element(id,input){return {id,tagName:input?'INPUT':'DIV',type:'text',re
 };}
 ['host','port','piccapPort','captureInterval','blackCutoff','token','customProfile'].forEach(id=>{elements[id]=element(id,true);elements[id+'Field']=element(id+'Field',false);});
 ['overview','receiver','calibration'].forEach(key=>{elements[key+'Panel']=element(key+'Panel');elements[key+'Tab']=element(key+'Tab');});
-['start','receiver','calibrate','calibrationShortcut'].forEach(id=>elements[id]=element(id));
+['start','receiver','calibrate','calibrateOverlap','calibrationShortcut'].forEach(id=>elements[id]=element(id));
 const win={addEventListener(k,f){windowEvents[k]=f;}};
 const c={document:doc,window:win};vm.createContext(c);vm.runInContext(fs.readFileSync('app/navigation.js','utf8'),c);
 elements.receiverTab.onclick();assert.equal(elements.receiverPanel.style.display,'block');assert.equal(elements.overviewPanel.style.display,'none');assert.equal(doc.activeElement.id,'receiver');
@@ -19,6 +19,11 @@ events.keyboardStateChange[0]({detail:{visibility:false}});assert(elements.host.
 elements.portField.focus();assert.equal(inputFocuses,1);elements.portField.onclick();assert.equal(inputFocuses,2);
 let prevented=false;events.keydown[0]({keyCode:461,preventDefault(){prevented=true;}});assert(prevented && elements.port.readOnly && doc.activeElement.id==='portField');
 elements.token.disabled=true;elements.tokenField.onclick();assert.equal(inputFocuses,2);
+elements.calibrateOverlap.style.display='none';
 elements.calibrationShortcut.onclick();assert.equal(doc.activeElement.id,'calibrate');assert.equal(elements.calibrationPanel.style.display,'block');assert.equal(elements.receiverPanel.style.display,'none');
+elements.calibrateOverlap.style.display='inline-block';
+elements.calibrationShortcut.onclick();assert.equal(doc.activeElement.id,'calibrateOverlap');
+elements.calibrateOverlap.disabled=true;
+elements.calibrationTab.onclick();assert.equal(doc.activeElement.id,'calibrate');
 elements.customProfileField.onclick();assert.equal(inputFocuses,3);elements.start.focus();assert(elements.customProfile.readOnly);
 console.log('PASS: three sections, calibration shortcut, highlight without input focus, explicit editing, keyboard close/Back and disabled input');
