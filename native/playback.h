@@ -88,7 +88,13 @@ typedef enum { PLAYBACK_UNKNOWN, PLAYBACK_CLEAR, PLAYBACK_PROTECTED } PlaybackPr
 /* G4 resource-state classification, not black-frame or app-name guessing.
  * Any active Secure Video Path wins. Only a foreground media decoder without
  * a secure resource is eligible; HDMI, idle and malformed replies are unknown. */
-static inline PlaybackProtection playback_classify(PlaybackJson *j, const char *text) {
+/* valid (optional): the reply parsed as a pipeline list. Entries the strict
+ * CLEAR test rejects (other pipeline types) do not make it invalid; SVP_CPB is
+ * still found in every entry that lists its resources. */
+static inline PlaybackProtection playback_classify_valid(PlaybackJson *j, const char *text,
+                                                         bool *valid) {
+    if (valid)
+        *valid = false;
     void *root = j->parse(text);
     if (!root)
         return PLAYBACK_UNKNOWN;
@@ -124,7 +130,12 @@ static inline PlaybackProtection playback_classify(PlaybackJson *j, const char *
         if (decoder && playback_true(j, p, "is_foreground") && playback_is(j, p, "type", "media"))
             clear = true;
     }
+    if (valid)
+        *valid = j->type(root) == 5;
     j->put(root);
     return secure ? PLAYBACK_PROTECTED : clear && !invalid ? PLAYBACK_CLEAR : PLAYBACK_UNKNOWN;
+}
+static inline PlaybackProtection playback_classify(PlaybackJson *j, const char *text) {
+    return playback_classify_valid(j, text, NULL);
 }
 #endif

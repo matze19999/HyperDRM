@@ -67,6 +67,7 @@ static bool initialize_capture(void *h, void *m) {
             h, m,
             "LG refused histogram initialization. Another capture source may hold VT_CAPTURE.");
     }
+    histogram_started_at = milliseconds(); /* PicCap waits after this (handover.h) */
     if (vt_preset(capture_ctx.handle, 0) != 0) {
         stop_capture();
         set_error("LG histogram preset initialization failed");
@@ -157,6 +158,7 @@ static bool handover_request(void *h, void *m, const char *p) {
             "{\"returnValue\":false,\"errorText\":\"Could not save PicCap handover preference\"}");
     handover_enabled = enabled;
     protection = PLAYBACK_UNKNOWN;
+    media_valid = false;
     clear_samples = 0;
     clear_since = unknown_since = 0;
     next_media_probe = 0;
@@ -165,6 +167,140 @@ static bool handover_request(void *h, void *m, const char *p) {
 static bool handover(void *h, void *m, void *ctx) {
     (void)ctx;
     return handover_request(h, m, payload(m));
+}
+/* Per-HDMI-input PicCap preference: {"input":1..4,"enabled":true|false}.
+ * Applies in source mode Auto only; manual modes keep their meaning. */
+static bool hdmi_piccap_set(void *h, void *m, unsigned input, bool enabled) {
+    if (!playback_json.lib || geteuid() != 0)
+        return respond(
+            h, m, "{\"returnValue\":false,\"errorText\":\"Root service and JSON-C are required\"}");
+    if (input < 1 || input > HDMI_INPUTS)
+        return respond(h, m, "{\"returnValue\":false,\"errorText\":\"Expected HDMI input 1-4\"}");
+    if (enabled && !piccap_installed())
+        return respond(h, m, "{\"returnValue\":false,\"errorText\":\"PicCap is not installed\"}");
+    unsigned next = enabled ? hdmi_input.mask | (1u << (input - 1))
+                            : hdmi_input.mask & ~(1u << (input - 1));
+    if (next != hdmi_input.mask) {
+        if (!source_save_all(handover_enabled, requested_source, next))
+            return respond(
+                h, m,
+                "{\"returnValue\":false,\"errorText\":\"Could not save HDMI PicCap preference\"}");
+        hdmi_input.mask = next & HDMI_MASK_ALL;
+    }
+    char json[96], inputs[16];
+    hdmi_input_mask_json(hdmi_input.mask, inputs, sizeof(inputs));
+    snprintf(json, sizeof(json), "{\"returnValue\":true,\"hdmiPiccap\":%s}", inputs);
+    return respond(h, m, json);
+}
+static bool hdmi_piccap_request(void *h, void *m, const char *p) {
+    PlaybackJson *j = &playback_json;
+    void *root = j->lib && p ? playback_parse_exact(j, p) : NULL;
+    void *input = root ? playback_field(j, root, "input") : NULL;
+    void *flag = root ? playback_field(j, root, "enabled") : NULL;
+    long number = 0;
+    bool valid = input && flag && j->type(input) == 3 && j->type(flag) == 1;
+    bool enabled = valid && j->boolean(flag);
+    if (valid) {
+        char *end = NULL;
+        number = strtol(j->string(input), &end, 10);
+        valid = end && !*end && number >= 1 && number <= HDMI_INPUTS;
+    }
+    if (root)
+        j->put(root);
+    if (!valid)
+        return respond(h, m,
+                       "{\"returnValue\":false,\"errorText\":\"Expected input 1-4 and enabled "
+                       "boolean\"}");
+    return hdmi_piccap_set(h, m, (unsigned)number, enabled);
+}
+/* PicCap waits, both {"delayMs":N}:
+ * - wait=false: time an HDMI input must be on screen, 0-15000 ms;
+ * - wait=true: time after the histogram capture started, 0-30000 ms. */
+static bool hdmi_piccap_delay_set(void *h, void *m, long ms, bool wait) {
+    if (!playback_json.lib || geteuid() != 0)
+        return respond(
+            h, m, "{\"returnValue\":false,\"errorText\":\"Root service and JSON-C are required\"}");
+    unsigned *field = wait ? &piccap_histogram_wait_ms : &hdmi_input.delay_ms;
+    long max = wait ? (long)PICCAP_HISTOGRAM_WAIT_MAX_MS : (long)HDMI_DELAY_MAX_MS;
+    if (ms < 0 || ms > max)
+        return respond(h, m,
+                       wait ? "{\"returnValue\":false,\"errorText\":\"Expected delayMs 0-30000\"}"
+                            : "{\"returnValue\":false,\"errorText\":\"Expected delayMs 0-15000\"}");
+    unsigned previous = *field;
+    if ((unsigned)ms != previous) {
+        *field = (unsigned)ms;
+        if (!source_save(handover_enabled, requested_source)) {
+            *field = previous;
+            return respond(
+                h, m,
+                "{\"returnValue\":false,\"errorText\":\"Could not save PicCap delay\"}");
+        }
+    }
+    char json[96];
+    snprintf(json, sizeof(json), "{\"returnValue\":true,\"%s\":%u}",
+             wait ? "piccapHistogramWaitMs" : "hdmiPiccapDelayMs", *field);
+    return respond(h, m, json);
+}
+static bool hdmi_piccap_delay_request(void *h, void *m, bool wait) {
+    PlaybackJson *j = &playback_json;
+    const char *p = payload(m);
+    void *root = j->lib && p ? playback_parse_exact(j, p) : NULL;
+    void *value = root ? playback_field(j, root, "delayMs") : NULL;
+    long ms = -1;
+    if (value && j->type(value) == 3) {
+        char *end = NULL;
+        long parsed = strtol(j->string(value), &end, 10);
+        if (end && !*end)
+            ms = parsed;
+    }
+    if (root)
+        j->put(root);
+    return hdmi_piccap_delay_set(h, m, ms, wait);
+}
+static bool hdmi_piccap_delay(void *h, void *m, void *ctx) {
+    (void)ctx;
+    return hdmi_piccap_delay_request(h, m, false);
+}
+static bool piccap_histogram_wait(void *h, void *m, void *ctx) {
+    (void)ctx;
+    return hdmi_piccap_delay_request(h, m, true);
+}
+/* Keep PicCap outside HDMI: {"enabled":true|false}. */
+static bool hdmi_piccap_keep_set(void *h, void *m, bool enabled) {
+    if (!playback_json.lib || geteuid() != 0)
+        return respond(
+            h, m, "{\"returnValue\":false,\"errorText\":\"Root service and JSON-C are required\"}");
+    if (enabled != hdmi_input.keep) {
+        hdmi_input.keep = enabled;
+        if (!source_save(handover_enabled, requested_source)) {
+            hdmi_input.keep = !enabled;
+            return respond(
+                h, m,
+                "{\"returnValue\":false,\"errorText\":\"Could not save PicCap keep preference\"}");
+        }
+        if (!enabled)
+            hdmi_input.kept = false;
+    }
+    return respond(h, m,
+                   hdmi_input.keep ? "{\"returnValue\":true,\"hdmiPiccapKeep\":true}"
+                                   : "{\"returnValue\":true,\"hdmiPiccapKeep\":false}");
+}
+static bool hdmi_piccap_keep(void *h, void *m, void *ctx) {
+    (void)ctx;
+    PlaybackJson *j = &playback_json;
+    const char *p = payload(m);
+    void *root = j->lib && p ? playback_parse_exact(j, p) : NULL;
+    void *flag = root ? playback_field(j, root, "enabled") : NULL;
+    bool valid = flag && j->type(flag) == 1, enabled = valid && j->boolean(flag);
+    if (root)
+        j->put(root);
+    if (!valid)
+        return respond(h, m, "{\"returnValue\":false,\"errorText\":\"Expected enabled boolean\"}");
+    return hdmi_piccap_keep_set(h, m, enabled);
+}
+static bool hdmi_piccap(void *h, void *m, void *ctx) {
+    (void)ctx;
+    return hdmi_piccap_request(h, m, payload(m));
 }
 static void apply_hot_target(const TargetConfig *next) {
     if (next->black_bar_detection_disabled != target.black_bar_detection_disabled) {

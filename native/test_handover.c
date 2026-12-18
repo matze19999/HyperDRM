@@ -47,6 +47,9 @@ int main(void){
  (void)target_save;(void)target_load;(void)target_open;(void)handover_save;(void)handover_load;
  (void)retry_failure;(void)retry_take;(void)retry_update;
  assert(playback_json_init(&playback_json));call_once=mock_call;cancel_call=mock_cancel;
+ /* These sections test the handover state machine itself; the wait after the
+  * histogram start or protected playback is tested in test_hdmi_input.c. */
+ assert(piccap_histogram_wait_ms==PICCAP_HISTOGRAM_WAIT_DEFAULT_MS);piccap_histogram_wait_ms=0;
  handover_enabled=true;next_media_probe=UINT64_MAX;
  media(PLAYBACK_PROTECTED);assert(!handover_tick(true) && called==0);
  stable_clear();assert(stopped==1);connected_start();

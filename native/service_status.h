@@ -76,6 +76,20 @@ static bool status(void *h, void *m, void *ctx) {
                      last_layout_check ? (long long)(now - last_layout_check) : -1, layout_error,
                      piccap_fallbacks,
                      (unsigned long long)(handover_cooldown > now ? handover_cooldown - now : 0));
+    char hdmi_inputs[16];
+    hdmi_input_mask_json(hdmi_input.mask, hdmi_inputs, sizeof(hdmi_inputs));
+    used += snprintf(json + used, sizeof(json) - used,
+                     "\"hdmiPiccap\":%s,\"foregroundHdmi\":%u,\"hdmiPiccapActive\":%s,"
+                     "\"hdmiPiccapDelayMs\":%u,\"hdmiPiccapPending\":%s,"
+                     "\"hdmiPiccapKeep\":%s,\"hdmiPiccapKept\":%s,"
+                     "\"piccapHistogramWaitMs\":%u,\"histogramStartedAgoMs\":%lld,\"drmSeenAgoMs\":%lld,\"piccapWaitMs\":%llu,",
+                     hdmi_inputs, hdmi_input.active, piccap_forced() && requested_source == MODE_AUTO ? "true" : "false",
+                     hdmi_input.delay_ms, hdmi_input_pending() ? "true" : "false",
+                     hdmi_input.keep ? "true" : "false", hdmi_input.kept ? "true" : "false",
+                     piccap_histogram_wait_ms,
+                     histogram_started_at ? (long long)(now - histogram_started_at) : -1LL,
+                     drm_seen_at ? (long long)(now - drm_seen_at) : -1LL,
+                     (unsigned long long)(piccap_wait_until() > now ? piccap_wait_until() - now : 0));
     used += snprintf(json + used, sizeof(json) - used, "\"calibrationMessage\":\"%s\",", report);
     used += snprintf(json + used, sizeof(json) - used,
                      "\"calibrationDraft\":{\"model\":\"%s\",\"points\":[",

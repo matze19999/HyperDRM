@@ -111,6 +111,14 @@ static const struct MqttEntity {
     {"switch", "running", "Ambient lighting", MQTT_SWITCH, true},
     {"switch", "autostart", "Lighting autostart", MQTT_SWITCH, true},
     {"switch", "piccapHandover", "Automatic PicCap handover", MQTT_SWITCH, true},
+    {"switch", "hdmi1Piccap", "PicCap on HDMI 1", MQTT_SWITCH, true},
+    {"switch", "hdmi2Piccap", "PicCap on HDMI 2", MQTT_SWITCH, true},
+    {"switch", "hdmi3Piccap", "PicCap on HDMI 3", MQTT_SWITCH, true},
+    {"switch", "hdmi4Piccap", "PicCap on HDMI 4", MQTT_SWITCH, true},
+    {"sensor", "foregroundHdmi", "Foreground HDMI input", NULL, false},
+    {"number", "hdmiPiccapDelayMs", "PicCap delay on HDMI", "\"min\":0,\"max\":15000,\"step\":500,\"mode\":\"box\",\"unit_of_measurement\":\"ms\"", true},
+    {"switch", "hdmiPiccapKeep", "Keep PicCap outside HDMI", MQTT_SWITCH, true},
+    {"number", "piccapHistogramWaitMs", "PicCap wait after histogram or DRM", "\"min\":0,\"max\":30000,\"step\":500,\"mode\":\"box\",\"unit_of_measurement\":\"ms\"", true},
     {"switch", "blackBarDetection", "Black bar detection", MQTT_SWITCH, true},
     {"select", "sourceMode", "Source mode", "\"options\":[\"Auto\",\"HyperDRM\",\"PicCap\"]", true},
     {"select", "receiver", "Receiver type", "\"options\":[\"Hyperion\",\"HyperHDR\"]", true},
@@ -178,6 +186,8 @@ static bool mqtt_publish_state(uint64_t now) {
                      "{\"activeSource\":\"%s\",\"sourceMode\":\"%s\",\"receiverState\":\"%s\","
                      "\"error\":%s,\"connectionTest\":\"%s\",\"connectionTestError\":%s,\"letterbox\":\"%s\","
                      "\"running\":\"%s\",\"autostart\":\"%s\",\"piccapHandover\":\"%s\","
+                     "\"hdmi1Piccap\":\"%s\",\"hdmi2Piccap\":\"%s\",\"hdmi3Piccap\":\"%s\","
+                     "\"hdmi4Piccap\":\"%s\",\"foregroundHdmi\":\"%s\",\"hdmiPiccapDelayMs\":%u,\"hdmiPiccapKeep\":\"%s\",\"piccapHistogramWaitMs\":%u,"
                      "\"blackBarDetection\":\"%s\",\"inputPreview\":\"%s\","
                      "\"receiver\":\"%s\",\"host\":\"%s\",\"port\":%u,\"piccapPort\":%u,"
                      "\"captureIntervalMs\":%u,\"blackCutoff\":%u,\"output\":\"%s\",\"profile\":\"%s\",\"effectiveProfile\":\"%s\",\"geometry\":\"%s\","
@@ -192,6 +202,11 @@ static bool mqtt_publish_state(uint64_t now) {
                      !target.black_bar_detection_disabled && capture_ctx.handle && capture_ctx.letterbox_mode ? "ON" : "OFF",
                      !retries.paused && (capture_ctx.handle || receiver_runtime.starting || piccap_owned || retries.due) ? "ON" : "OFF",
                      boot_enabled() ? "ON" : "OFF", handover_enabled ? "ON" : "OFF",
+                     hdmi_input_enabled(1) ? "ON" : "OFF", hdmi_input_enabled(2) ? "ON" : "OFF",
+                     hdmi_input_enabled(3) ? "ON" : "OFF", hdmi_input_enabled(4) ? "ON" : "OFF",
+                     hdmi_input.active == 1 ? "HDMI 1" : hdmi_input.active == 2 ? "HDMI 2" :
+                     hdmi_input.active == 3 ? "HDMI 3" : hdmi_input.active == 4 ? "HDMI 4" : "None",
+                     hdmi_input.delay_ms, hdmi_input.keep ? "ON" : "OFF", piccap_histogram_wait_ms,
                      target.black_bar_detection_disabled ? "OFF" : "ON", input_preview_status(),
                      target.receiver, target.host, target.port, target.piccap_port, target_capture_interval(&target), target.black_cutoff,
                      target_flatbuffer(&target) ? "flatbuffer" : "json",
@@ -323,6 +338,19 @@ static void mqtt_on_command(const char *topic, const char *value) {
         autostart_request(NULL, NULL, enabled);
     } else if (!strcmp(key, "piccapHandover") && (on || off)) {
         handover_request(NULL, NULL, enabled);
+    } else if (!strncmp(key, "hdmi", 4) && key[4] >= '1' && key[4] <= '0' + HDMI_INPUTS &&
+               !strcmp(key + 5, "Piccap") && (on || off)) {
+        hdmi_piccap_set(NULL, NULL, (unsigned)(key[4] - '0'), on);
+    } else if (!strcmp(key, "hdmiPiccapKeep") && (on || off)) {
+        hdmi_piccap_keep_set(NULL, NULL, on);
+    } else if (!strcmp(key, "hdmiPiccapDelayMs") || !strcmp(key, "piccapHistogramWaitMs")) {
+        /* Home Assistant may send "2000" or "2000.0"; only whole milliseconds. */
+        bool wait = !strcmp(key, "piccapHistogramWaitMs");
+        double max = wait ? PICCAP_HISTOGRAM_WAIT_MAX_MS : HDMI_DELAY_MAX_MS;
+        char *end = NULL;
+        double ms = strtod(value, &end);
+        if (end != value && end && !*end && ms >= 0 && ms <= max && ms == (long)ms)
+            hdmi_piccap_delay_set(NULL, NULL, (long)ms, wait);
     } else if (!strcmp(key, "blackBarDetection") && (on || off)) {
         black_bar_detection_request(NULL, NULL, enabled);
     } else if (!strcmp(key, "sourceMode")) {

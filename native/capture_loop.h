@@ -56,7 +56,8 @@ static int tick(void *unused) {
     layout_refresh_tick(&playback_json, now, capture_ctx.handle || capture_source == SOURCE_PICCAP,
                         &receiver_layout);
     stream_tick(&playback_json, now, (piccap_owned || requested_source == MODE_PICCAP ||
-                 (requested_source == MODE_AUTO && handover_enabled)) && !retries.paused && !retries.blocked);
+                 (requested_source == MODE_AUTO && (handover_enabled || hdmi_input.mask))) &&
+                 !retries.paused && !retries.blocked);
     bool owned = handover_tick(true);
     if (!target_flatbuffer(&target)) {
         bridge_tick(now, &capture_ctx);
