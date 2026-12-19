@@ -22,6 +22,7 @@ static const char *payload(void *m){return m;}
 static void error_init(LSError *e){(void)e;}
 static void error_free(LSError *e){(void)e;}
 #define PICCAP_BINARY "/bin/sh"
+#define HANDOVER_PREF "/tmp/hyperdrm-test-hdmi-input-handover.json"
 #include "target.h"
 #include "handover.h"
 static bool mock_call(void *h,const char *uri,const char *data,Callback cb,void *ctx,unsigned long *token,LSError *e){
@@ -290,7 +291,7 @@ int main(void){
  hdmi_input.delay_ms=0;hdmi_input_reset();
  cycle("com.webos.app.hdmi1");cycle("com.webos.app.hdmi1");assert(hdmi_input_piccap());
  hdmi_input.mask=1;hdmi_input_reset();
- const char *svp="[{\"resource\":[{\"resource\":\"SVP_CPB\"}]}]", *none="[]";
+ const char *none="[]";
  #define START_PICCAP() do{piccap_reply(NULL,"{\"returnValue\":true,\"address\":\"127.0.0.1\",\"port\":19400,\"unix-socket\":false}",(void*)(intptr_t)3);answer(5,true,true);assert(capture_source==SOURCE_PICCAP);}while(0)
  /* The media probe runs for the HDMI rule even without Auto PicCap, at most once a second. */
  hdmi_input.mask=1;hdmi_input.delay_ms=2000;handover_enabled=false;requested_source=MODE_AUTO;
@@ -333,17 +334,17 @@ int main(void){
  }
  assert(clock_ms<=due_at+PICCAP_HISTOGRAM_WAIT_DEFAULT_MS+2*HDMI_POLL_MS);
  START_PICCAP();cycle("com.webos.app.home");cycle("com.webos.app.home");handover_tick(true);confirm_stop();
- /* Wait 0 restores the immediate start; manual PicCap mode waits too. */
+ /* Wait 0 disables it; manual PicCap mode keeps its immediate timing. */
  handover_cooldown=0;hdmi_input_reset();piccap_histogram_wait_ms=0;histogram_started_at=clock_ms;
  guard=0;while(!hdmi_input_piccap()){assert(!cycle("com.webos.app.hdmi1") && ++guard<10);}
  assert(handover_tick(true) && capture_source==SOURCE_PICCAP_STARTING);
  START_PICCAP();cycle("com.webos.app.home");cycle("com.webos.app.home");handover_tick(true);confirm_stop();
  piccap_histogram_wait_ms=PICCAP_HISTOGRAM_WAIT_DEFAULT_MS;
  handover_cooldown=0;hdmi_input_reset();hdmi_input.mask=0;requested_source=MODE_PICCAP;histogram_started_at=clock_ms;init_at=clock_ms;
- while(clock_ms<init_at+PICCAP_HISTOGRAM_WAIT_DEFAULT_MS){assert(!handover_tick(true) && capture_source==SOURCE_HISTOGRAM);clock_ms+=5;}
- assert(handover_tick(true) && capture_source==SOURCE_PICCAP_STARTING);
+ drm_seen_at=clock_ms;assert(handover_tick(true) && capture_source==SOURCE_PICCAP_STARTING);
+ (void)init_at; /* started in the first tick, no wait */
  START_PICCAP();requested_source=MODE_HYPERDRM;assert(handover_tick(true) && capture_source==SOURCE_PICCAP_STOPPING);confirm_stop();
- requested_source=MODE_AUTO;hdmi_input.mask=1;histogram_started_at=0;
+ requested_source=MODE_AUTO;hdmi_input.mask=1;histogram_started_at=0;drm_seen_at=0;
 
  /* Protected playback starts the same wait, even with a long-running histogram:
   * Disney+ for minutes, then HDMI 1 five seconds after the last SVP reading. */
@@ -365,113 +366,7 @@ int main(void){
  START_PICCAP();cycle("com.webos.app.home");cycle("com.webos.app.home");handover_tick(true);confirm_stop();
  histogram_started_at=0;drm_seen_at=0;handover_cooldown=0;hdmi_input_reset();
 
- /* Keep PicCap outside HDMI: off by default; with it on, a trip to the home
-  * screen and back neither stops nor restarts PicCap. */
- assert(!hdmi_input.keep);
- hdmi_input.keep=true;hdmi_input_reset();handover_cooldown=0;media_answer=none;
- guard=0;while(!hdmi_input_piccap()){assert(!cycle("com.webos.app.hdmi1") && ++guard<10);}
- assert(!hdmi_input.kept && handover_tick(true));START_PICCAP();
- assert(cycle("com.webos.app.hdmi1") && hdmi_input.kept);
- unsigned stops=stop_calls;before=piccap_calls;
- for(int i=0;i<20;i++)assert(cycle(i<10?"com.webos.app.home":"com.webos.app.settings") && capture_source==SOURCE_PICCAP && hdmi_input.kept);
- assert(hdmi_input.active==0 && piccap_forced());
- for(int i=0;i<5;i++)assert(cycle("com.webos.app.hdmi1") && capture_source==SOURCE_PICCAP);
- assert(stop_calls==stops && !strstr(piccap_uri,"/start") && hdmi_input_piccap());
- /* Protected playback ends it at once, and PicCap is not restarted on the
-  * home screen afterwards. */
- cycle("com.webos.app.home");cycle("com.webos.app.home");assert(hdmi_input.kept);
- media_answer=svp;cycle("com.disney.disneyplus-prod");
- assert(handover_tick(true) && !hdmi_input.kept && capture_source==SOURCE_PICCAP_STOPPING);
- confirm_stop();media_answer=none;handover_cooldown=0;before=piccap_calls;
- assert(drm_seen_at);
- for(int i=0;i<20;i++)assert(!cycle("com.webos.app.home") && capture_source==SOURCE_HISTOGRAM && !hdmi_input.kept);
- assert(piccap_calls==before);
- drm_seen_at=0; /* the DRM wait has its own test */
- /* A confirmed input that is not set to PicCap ends it (console on HDMI 2). */
- guard=0;while(capture_source!=SOURCE_PICCAP){cycle("com.webos.app.hdmi1");if(capture_source==SOURCE_PICCAP_STARTING)START_PICCAP();assert(++guard<10);}
- cycle("com.webos.app.hdmi1");assert(hdmi_input.kept);
- cycle("com.webos.app.home");cycle("com.webos.app.home");assert(hdmi_input.kept && capture_source==SOURCE_PICCAP);
- assert(cycle("com.webos.app.hdmi2") && hdmi_input.kept);   /* one reading is not enough */
- cycle("com.webos.app.hdmi2");
- assert(handover_tick(true) && !hdmi_input.kept && capture_source==SOURCE_PICCAP_STOPPING);confirm_stop();
- /* Stale foreground readings end it. */
- handover_cooldown=0;hdmi_input_reset();
- guard=0;while(capture_source!=SOURCE_PICCAP){cycle("com.webos.app.hdmi1");if(capture_source==SOURCE_PICCAP_STARTING)START_PICCAP();assert(++guard<10);}
- cycle("com.webos.app.hdmi1");cycle("com.webos.app.home");cycle("com.webos.app.home");assert(hdmi_input.kept);
- guard=0;while(capture_source==SOURCE_PICCAP){cycle(NULL);assert(++guard<20);}
- assert(!hdmi_input.kept && capture_source==SOURCE_PICCAP_STOPPING);confirm_stop();
- /* Turning the setting off, manual HyperDRM and display off end it. */
- for(int variant=0;variant<3;variant++){
-  handover_cooldown=0;hdmi_input_reset();
-  guard=0;while(capture_source!=SOURCE_PICCAP){cycle("com.webos.app.hdmi1");if(capture_source==SOURCE_PICCAP_STARTING)START_PICCAP();assert(++guard<10);}
-  cycle("com.webos.app.hdmi1");cycle("com.webos.app.home");cycle("com.webos.app.home");assert(hdmi_input.kept);
-  if(variant==0)hdmi_input.keep=false;else if(variant==1)requested_source=MODE_HYPERDRM;
-  assert(handover_tick(variant!=2) && !hdmi_input.kept && capture_source==SOURCE_PICCAP_STOPPING);
-  confirm_stop();hdmi_input.keep=true;requested_source=MODE_AUTO;
- }
- /* A failed media probe ends it: timeout, then a malformed reply. */
- for(int variant=0;variant<2;variant++){
-  handover_cooldown=0;hdmi_input_reset();media_answer=none;
-  guard=0;while(capture_source!=SOURCE_PICCAP){cycle("com.webos.app.hdmi1");if(capture_source==SOURCE_PICCAP_STARTING)START_PICCAP();assert(++guard<10);}
-  cycle("com.webos.app.hdmi1");cycle("com.webos.app.home");cycle("com.webos.app.home");assert(hdmi_input.kept);
-  if(variant==0){
-   const char *saved_answer=media_answer;media_cb=NULL;   /* stop answering */
-   guard=0;while(capture_source==SOURCE_PICCAP){handover_tick(true);answer_status();if(hdmi_input.busy)foreground("com.webos.app.home");clock_ms+=5;assert(++guard<2000);}
-   media_answer=saved_answer;
-  } else {
-   media_answer="{\"returnValue\":false}";cycle("com.webos.app.home");
-   handover_tick(true);
-  }
-  assert(!hdmi_input.kept && capture_source==SOURCE_PICCAP_STOPPING);
-  media_busy=false;media_answer=none;confirm_stop();drm_seen_at=0; /* the DRM wait has its own test */
- }
- /* Pipeline entries the CLEAR test rejects (as seen on the C5: avconnector,
-  * vtclient ...) do not end it; enabling another input does not either. */
- handover_cooldown=0;hdmi_input_reset();
- media_answer="[{\"type\":\"avconnector\",\"is_foreground\":false},{\"type\":\"vtclient\",\"resource\":[{\"resource\":\"VT\"},{\"id\":3}]}]";
- guard=0;while(capture_source!=SOURCE_PICCAP){cycle("com.webos.app.hdmi1");if(capture_source==SOURCE_PICCAP_STARTING)START_PICCAP();assert(++guard<10);}
- cycle("com.webos.app.hdmi1");cycle("com.webos.app.home");cycle("com.webos.app.home");assert(hdmi_input.kept);
- hdmi_input.mask=1|2;
- for(int i=0;i<10;i++)assert(cycle("com.webos.app.home") && hdmi_input.kept && capture_source==SOURCE_PICCAP);
- hdmi_input.mask=1;
- /* ... but SVP_CPB inside such a reply still ends it. */
- media_answer="[{\"type\":\"avconnector\"},{\"type\":\"media\",\"resource\":[{\"resource\":\"SVP_CPB\"}]}]";cycle("com.webos.app.home");
- assert(handover_tick(true) && !hdmi_input.kept && capture_source==SOURCE_PICCAP_STOPPING);
- media_answer=none;confirm_stop();drm_seen_at=0; /* the DRM wait has its own test */
- /* Another PicCap input (HDMI 3) ends it, so the new input gets its delay. */
- hdmi_input.mask=1|4;handover_cooldown=0;hdmi_input_reset();
- guard=0;while(capture_source!=SOURCE_PICCAP){cycle("com.webos.app.hdmi1");if(capture_source==SOURCE_PICCAP_STARTING)START_PICCAP();assert(++guard<10);}
- cycle("com.webos.app.hdmi1");assert(hdmi_input.kept && hdmi_input.kept_input==1);
- cycle("com.webos.app.hdmi3");cycle("com.webos.app.hdmi3");
- assert(handover_tick(true) && !hdmi_input.kept && capture_source==SOURCE_PICCAP_STOPPING);confirm_stop();
- /* No longer setting the kept input to PicCap ends it, even on the home screen. */
- handover_cooldown=0;hdmi_input_reset();
- guard=0;while(capture_source!=SOURCE_PICCAP){cycle("com.webos.app.hdmi1");if(capture_source==SOURCE_PICCAP_STARTING)START_PICCAP();assert(++guard<10);}
- cycle("com.webos.app.hdmi1");cycle("com.webos.app.home");cycle("com.webos.app.home");assert(hdmi_input.kept);
- hdmi_input.mask=4;
- assert(handover_tick(true) && !hdmi_input.kept && capture_source==SOURCE_PICCAP_STOPPING);confirm_stop();
- hdmi_input.mask=1;
- /* A kept PicCap that stops by itself is not restarted outside HDMI. */
- handover_cooldown=0;hdmi_input_reset();
- guard=0;while(capture_source!=SOURCE_PICCAP){cycle("com.webos.app.hdmi1");if(capture_source==SOURCE_PICCAP_STARTING)START_PICCAP();assert(++guard<10);}
- cycle("com.webos.app.hdmi1");cycle("com.webos.app.home");cycle("com.webos.app.home");assert(hdmi_input.kept);
- answer(0,false,false);assert(!piccap_owned && capture_source==SOURCE_HISTOGRAM);
- before=piccap_calls;
- for(int i=0;i<60;i++)assert(!cycle("com.webos.app.home") && capture_source==SOURCE_HISTOGRAM && !hdmi_input.kept);
- assert(piccap_calls==before);
- /* It never starts PicCap outside HDMI. */
- handover_cooldown=0;hdmi_input_reset();before=piccap_calls;
- for(int i=0;i<10;i++)assert(!cycle("com.webos.app.home") && !hdmi_input.kept);
- assert(piccap_calls==before);
- /* A lost receiver ends it; the normal fallback applies. */
- guard=0;while(capture_source!=SOURCE_PICCAP){cycle("com.webos.app.hdmi1");if(capture_source==SOURCE_PICCAP_STARTING)START_PICCAP();assert(++guard<10);}
- cycle("com.webos.app.hdmi1");cycle("com.webos.app.home");cycle("com.webos.app.home");assert(hdmi_input.kept);
- piccap_disconnected_since=clock_ms-PICCAP_LOSS_MS;
- assert(handover_tick(true) && capture_source==SOURCE_PICCAP_STOPPING);
- assert(handover_tick(true) && !hdmi_input.kept);
- confirm_stop();
- for(int i=0;i<10;i++)assert(!cycle("com.webos.app.home"));
- hdmi_input.keep=false;hdmi_input.delay_ms=0;hdmi_input_reset();handover_cooldown=0;
+ hdmi_input.delay_ms=0;hdmi_input_reset();handover_cooldown=0;
  /* Manual HyperDRM mode with selected inputs runs no media probe either. */
  requested_source=MODE_HYPERDRM;media_busy=false;media_before=media_calls;
  for(int i=0;i<1000;i++){handover_tick(true);clock_ms+=5;}
@@ -483,23 +378,36 @@ int main(void){
  assert(media_calls-media_before<=11 && media_calls-media_before>=8);
  media_busy=false;
 
- /* Auto PicCap for apps (no HDMI rule) waits after the histogram start too;
-  * without a recent histogram start it keeps its usual ~2 s. */
+ /* Regression: an existing install (preference file without the HDMI fields)
+  * keeps the previous timing. Auto PicCap for apps starts after its usual
+  * ~2 s of clear samples and manual PicCap starts at once, even right after a
+  * histogram start or protected playback; only selected HDMI inputs wait. */
  {
+  FILE *old=fopen(HANDOVER_PREF,"w");assert(old);
+  fputs("{\"piccapHandover\":true,\"sourceMode\":\"Auto\"}\n",old);fclose(old);
+  hdmi_input.mask=7;hdmi_input.delay_ms=1234;piccap_histogram_wait_ms=PICCAP_HISTOGRAM_WAIT_DEFAULT_MS;
+  handover_enabled=false;requested_source=MODE_HYPERDRM;
+  handover_load();
+  assert(handover_enabled && requested_source==MODE_AUTO && hdmi_input.mask==7); /* load keeps defaults for missing fields */
+  hdmi_input.mask=0;hdmi_input.delay_ms=HDMI_DELAY_DEFAULT_MS;hdmi_input_reset();
   const char *clear_app="[{\"type\":\"media\",\"is_foreground\":true,\"resource\":[{\"resource\":\"VDEC\"}]}]";
-  hdmi_input.mask=0;hdmi_input_reset();handover_enabled=true;requested_source=MODE_AUTO;handover_cooldown=0;
-  media_busy=false;next_media_probe=0;media_answer=clear_app;
-  for(int pass=0;pass<2;pass++){
-   histogram_started_at=pass?clock_ms:0;uint64_t begin=clock_ms;
+  handover_cooldown=0;media_busy=false;next_media_probe=0;media_answer=clear_app;
+  for(int pass=0;pass<3;pass++){
+   histogram_started_at=pass>=1?clock_ms:0;drm_seen_at=pass==2?clock_ms:0;uint64_t begin=clock_ms;
    guard=0;while(capture_source==SOURCE_HISTOGRAM){cycle(NULL);assert(++guard<40);}
    assert(capture_source==SOURCE_PICCAP_STARTING);
-   if(pass)assert(clock_ms>=begin+PICCAP_HISTOGRAM_WAIT_DEFAULT_MS && clock_ms<=begin+PICCAP_HISTOGRAM_WAIT_DEFAULT_MS+2*HDMI_POLL_MS);
-   else assert(clock_ms<=begin+5000);
+   assert(clock_ms<=begin+5000); /* never the 20 s wait */
    START_PICCAP();media_answer="[]";
    guard=0;while(capture_source!=SOURCE_PICCAP_STOPPING){cycle(NULL);assert(++guard<10);}
    media_busy=false;confirm_stop();handover_cooldown=0;media_answer=clear_app;
   }
-  handover_enabled=false;media_answer="[]";media_busy=false;histogram_started_at=0;hdmi_input.mask=1;
+  /* Manual PicCap with the old configuration: immediate. */
+  handover_enabled=false;media_answer="[]";media_busy=false;
+  requested_source=MODE_PICCAP;histogram_started_at=drm_seen_at=clock_ms;
+  assert(handover_tick(true) && capture_source==SOURCE_PICCAP_STARTING);
+  START_PICCAP();requested_source=MODE_HYPERDRM;assert(handover_tick(true) && capture_source==SOURCE_PICCAP_STOPPING);confirm_stop();
+  requested_source=MODE_AUTO;handover_cooldown=0;histogram_started_at=drm_seen_at=0;hdmi_input.mask=1;
+  unlink(HANDOVER_PREF);
  }
 
  /* Without the HDMI rule and without Auto PicCap no media probe runs. */
@@ -512,6 +420,6 @@ int main(void){
  hdmi_input.mask=0;before=foreground_calls;
  for(int i=0;i<1000;i++){assert(!handover_tick(true));clock_ms+=5;}
  assert(foreground_calls==before && hdmi_input.active==0);
- puts("PASS: exact HDMI app ids, strict mask parsing, bounded polling, debounce, no flapping, stale and superseded replies, manual modes, display off, settle delay, histogram wait, keep outside HDMI");
+ puts("PASS: exact HDMI app ids, strict mask parsing, bounded polling, debounce, no flapping, stale and superseded replies, manual modes, display off, settle delay, histogram wait scoped to selected inputs, unchanged Auto and manual timing with an old configuration");
  return 0;
 }

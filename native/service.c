@@ -309,7 +309,6 @@ int main(void) {
                         {"sourceMode", source_mode, 0},
                         {"hdmiPiccap", hdmi_piccap, 0},
                         {"hdmiPiccapDelay", hdmi_piccap_delay, 0},
-                        {"hdmiPiccapKeep", hdmi_piccap_keep, 0},
                         {"piccapHistogramWait", piccap_histogram_wait, 0},
                         {"testConnection", test_connection, 0},
                         {"calibration", set_calibration, 0},

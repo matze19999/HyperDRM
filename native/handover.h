@@ -36,7 +36,6 @@ static bool (*cancel_call)(void *, unsigned long, LSError *);
 static unsigned long piccap_token, media_token;
 static uint64_t piccap_deadline, media_deadline;
 static unsigned clear_samples, piccap_fallbacks;
-static bool media_valid; /* last media probe reply parsed as a pipeline list */
 static uint64_t clear_since, unknown_since, piccap_disconnected_since;
 #define CLEAR_STABLE_MS 2000
 #define UNKNOWN_GRACE_MS 1500
@@ -45,12 +44,14 @@ static uint64_t clear_since, unknown_since, piccap_disconnected_since;
 /* LG C5 (webOS 26): PicCap started within about 15-18 s after HyperDRM
  * initialized its histogram capture, or after protected (SVP) playback ended,
  * reconnects to the receiver every one to two seconds for about 12 s; started
- * later it connects at once, and PicCap restarted on its own is stable. Every
- * PicCap start therefore waits until piccap_histogram_wait_ms have passed since
+ * later it connects at once, and PicCap restarted on its own is stable. A
+ * PicCap start for an HDMI input the user set to PicCap (see hdmi_input.h)
+ * therefore waits until piccap_histogram_wait_ms have passed since
  * the later of the last successful histogram initialization and the last
  * protected media reading, while the histogram keeps the LEDs alive. The wait
  * is bounded: it never exceeds the same time counted from the moment PicCap
- * became due, even if either event repeats. 0 restores the immediate start. */
+ * became due, even if either event repeats. 0 disables it. Manual PicCap mode
+ * and the ordinary Auto PicCap handover keep their previous immediate timing. */
 #define PICCAP_HISTOGRAM_WAIT_DEFAULT_MS 20000u
 #define PICCAP_HISTOGRAM_WAIT_MAX_MS 30000u
 static unsigned piccap_histogram_wait_ms = PICCAP_HISTOGRAM_WAIT_DEFAULT_MS;
@@ -74,9 +75,9 @@ static bool source_save_all(bool enabled, unsigned mode, unsigned hdmi_mask) {
     hdmi_input_mask_json(hdmi_mask, inputs, sizeof(inputs));
     snprintf(data, sizeof(data),
              "{\"piccapHandover\":%s,\"sourceMode\":\"%s\",\"hdmiPiccap\":%s,"
-             "\"hdmiPiccapDelayMs\":%u,\"hdmiPiccapKeep\":%s,\"piccapHistogramWaitMs\":%u}\n",
+             "\"hdmiPiccapDelayMs\":%u,\"piccapHistogramWaitMs\":%u}\n",
              enabled ? "true" : "false", source_modes[mode], inputs, hdmi_input.delay_ms,
-             hdmi_input.keep ? "true" : "false", piccap_histogram_wait_ms);
+             piccap_histogram_wait_ms);
     return atomic_replace(HANDOVER_PREF, data, strlen(data)) != SAVE_UNCHANGED;
 }
 static bool source_save(bool enabled, unsigned mode) {
@@ -110,7 +111,6 @@ static void handover_load(void) {
             if (end && !*end && ms >= 0 && ms <= (long)HDMI_DELAY_MAX_MS)
                 hdmi_input.delay_ms = (unsigned)ms;
         }
-        hdmi_input.keep = playback_true(&playback_json, root, "hdmiPiccapKeep");
         void *wait = playback_field(&playback_json, root, "piccapHistogramWaitMs");
         if (wait && playback_json.type(wait) == 3) {
             char *end = NULL;
@@ -122,19 +122,22 @@ static void handover_load(void) {
             playback_json.put(root);
     }
 }
+/* A confirmed foreground HDMI input that the user set to PicCap, in Auto mode. */
+static bool hdmi_piccap_forced(void) {
+    return requested_source == MODE_AUTO && hdmi_input_piccap();
+}
 /* PicCap is required regardless of playback state: manual PicCap mode, or Auto
- * mode with a confirmed foreground HDMI input that the user set to PicCap, or
- * PicCap kept after leaving such an input (see hdmi_input.h). */
+ * mode with a selected HDMI input on screen (see hdmi_input.h). Leaving the
+ * input restores the normal source policy. */
 static bool piccap_forced(void) {
-    return requested_source == MODE_PICCAP ||
-           (requested_source == MODE_AUTO && (hdmi_input_piccap() || hdmi_input.kept));
+    return requested_source == MODE_PICCAP || hdmi_piccap_forced();
 }
 static bool media_reply(void *h, void *m, void *ctx) {
     (void)h;
     (void)ctx;
     media_busy = false;
     media_token = 0;
-    protection = playback_classify_valid(&playback_json, payload(m), &media_valid);
+    protection = playback_classify(&playback_json, payload(m));
     protection_at = milliseconds();
     if (protection == PLAYBACK_CLEAR) {
         if (!clear_samples)
@@ -149,7 +152,7 @@ static bool media_reply(void *h, void *m, void *ctx) {
             unknown_since = protection_at;
         else if (protection == PLAYBACK_PROTECTED) {
             unknown_since = 0;
-            drm_seen_at = protection_at; /* PicCap waits after this too */
+            drm_seen_at = protection_at; /* an HDMI PicCap start waits after this too */
         }
     }
     return true;
@@ -293,7 +296,6 @@ static bool handover_tick(bool allow_capture) {
         error_free(&e);
         media_busy = false;
         media_token = 0;
-        media_valid = false;
         protection = PLAYBACK_UNKNOWN;
         clear_samples = 0;
         clear_since = 0;
@@ -311,8 +313,8 @@ static bool handover_tick(bool allow_capture) {
         capture_source = SOURCE_PICCAP_STOPPING;
         next_piccap_probe = 0;
     }
-    /* The probe also runs for the per-input HDMI rule: a PicCap kept outside
-     * HDMI must stop on protected playback (see hdmi_input.h). */
+    /* The probe also runs while an HDMI input is set to PicCap, so the wait
+     * after protected playback (above) sees DRM without Auto PicCap. */
     bool hdmi_rule = hdmi_input.mask && requested_source != MODE_HYPERDRM;
     if (allow_capture && (handover_enabled || hdmi_rule) && !media_busy && now >= next_media_probe &&
         !retries.paused && playback_json.lib && piccap_installed()) {
@@ -338,22 +340,6 @@ static bool handover_tick(bool allow_capture) {
                              requested_source != MODE_HYPERDRM &&
                              target_piccap_compatible(&target) && piccap_installed() &&
                              !retries.paused && !retries.blocked);
-    /* Clear the keep latch first; set it only while PicCap runs for a settled
-     * input. It needs a fresh, well-formed media probe without protected
-     * playback and a known foreground; DRM, a failed or missing probe, any
-     * other HDMI input and an input no longer set to PicCap end it. */
-    bool keep_ok = hdmi_input.keep && requested_source == MODE_AUTO && piccap_owned &&
-                   capture_source != SOURCE_PICCAP_STOPPING && protection != PLAYBACK_PROTECTED &&
-                   media_valid && protection_at && now - protection_at < 5000 &&
-                   hdmi_input_known(now);
-    if (!keep_ok || (hdmi_input.kept && (!hdmi_input_enabled(hdmi_input.kept_input) ||
-                                         (hdmi_input.active &&
-                                          hdmi_input.active != hdmi_input.kept_input))))
-        hdmi_input.kept = false;
-    else if (!hdmi_input.kept && hdmi_input_piccap() && capture_source == SOURCE_PICCAP) {
-        hdmi_input.kept = true;
-        hdmi_input.kept_input = hdmi_input.active;
-    }
     bool forced = piccap_forced();
     bool session = allow_capture && !CALIBRATION_ACTIVE && (forced || (requested_source == MODE_AUTO && handover_enabled)) && target_piccap_compatible(&target) &&
                    piccap_installed() && !retries.paused && !retries.blocked;
@@ -364,7 +350,10 @@ static bool handover_tick(bool allow_capture) {
         piccap_due_since = 0;
     else if (!piccap_due_since)
         piccap_due_since = now;
-    bool stable = due && (!piccap_wait_until() || now >= piccap_wait_until());
+    /* Only a start for a selected HDMI input waits; other starts keep their
+     * previous timing. */
+    uint64_t wait_until = hdmi_piccap_forced() ? piccap_wait_until() : 0;
+    bool stable = due && (!wait_until || now >= wait_until);
     if (capture_source == SOURCE_HISTOGRAM && stable) {
         piccap_target = target;
         piccap_error[0] = 0;

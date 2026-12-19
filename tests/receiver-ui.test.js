@@ -2,7 +2,7 @@
 const assert=require('assert'),fs=require('fs'),vm=require('vm');
 const ids=['reloadService','versionWarning','host','port','piccapPort','captureInterval','blackCutoff','receiver','output','token','clearToken','endpoint','handover','autostart','error','status','regions','start','stop','refresh','saveTarget','testConnection','testResult','diagnostics','profile','geometry','customEditor','customProfile','saveProfile','profileStatus','calibrate','validateCalibration','cancelCalibration','editProfile','customProfileField','overviewTab','receiverTab','calibrationTab','calibrationShortcut','hostField','portField','piccapPortField','captureIntervalField','blackCutoffField','tokenField','grantRoot','rootHint'];
 const elements={};
-ids.push('blackBarDetection', 'spatialCalibrationHint', 'calibrateOverlap', 'wizardStatus', 'hdmi1', 'hdmi2', 'hdmi3', 'hdmi4', 'hdmiDelay', 'hdmiKeep', 'histogramWait');
+ids.push('blackBarDetection', 'spatialCalibrationHint', 'calibrateOverlap', 'wizardStatus', 'hdmi1', 'hdmi2', 'hdmi3', 'hdmi4', 'hdmiDelay', 'histogramWait');
 ids.forEach(id=>elements[id]={value:'',textContent:'',disabled:false,checked:false,attributes:{},style:{},addEventListener(){},focus(){receiverDocument.activeElement=this;},appendChild(){},setAttribute(k,v){this.attributes[k]=v;},removeAttribute(k){delete this.attributes[k];},getAttribute(k){return this.attributes[k];}});
 const requests=[];
 const status={returnValue:true,version:'0.9.0',host:'127.0.0.1',port:19444,piccapPort:19400,receiver:'HyperHDR',tokenSet:true,piccapInstalled:true,autostart:true,captureState:'Histogram',playbackProtection:'protected',connectionTest:{state:'Passed',ledCount:120,elapsedMs:300,error:''},uid:0,calibrationProfile:'auto',effectiveCalibration:'g4',tvModel:'OLED65G42LW.DEUQLJP',customModel:'',customPoints:[]};
@@ -125,10 +125,4 @@ status.piccapHistogramWaitMs=15000;context.display(status);assert.equal(elements
 requests.length=0;elements.histogramWait.onclick.call(elements.histogramWait);assert.deepEqual(requests[0].data,{delayMs:20000});assert(requests[0].uri.endsWith('/piccapHistogramWait'));
 status.piccapHistogramWaitMs=30000;context.display(status);requests.length=0;elements.histogramWait.onclick.call(elements.histogramWait);assert.deepEqual(requests[0].data,{delayMs:0});
 assert(controls.includes(elements.histogramWait));
-status.hdmiPiccapKeep=false;status.hdmiPiccapKept=false;context.display(status);assert.equal(elements.hdmiKeep.textContent,'Keep PicCap outside HDMI: Off');
-requests.length=0;elements.hdmiKeep.onclick.call(elements.hdmiKeep);assert.deepEqual(requests[0].data,{enabled:true});assert(requests[0].uri.endsWith('/hdmiPiccapKeep'));
-elements.hdmiKeep.busy=elements.hdmiKeep.disabled=false;
-status.hdmiPiccapKeep=true;status.hdmiPiccapKept=true;context.display(status);assert.equal(elements.hdmiKeep.textContent,'Keep PicCap outside HDMI: On (active)');assert.equal(elements.hdmiKeep.getAttribute('aria-checked'),'true');
-requests.length=0;elements.hdmiKeep.onclick.call(elements.hdmiKeep);assert.deepEqual(requests[0].data,{enabled:false});
-assert(controls.includes(elements.hdmiKeep));
 console.log('PASS: receiver fields, output transport, port validation, saved-token retention, test control, diagnostics and rectangle profile round-trip');

@@ -81,15 +81,15 @@ static bool status(void *h, void *m, void *ctx) {
     used += snprintf(json + used, sizeof(json) - used,
                      "\"hdmiPiccap\":%s,\"foregroundHdmi\":%u,\"hdmiPiccapActive\":%s,"
                      "\"hdmiPiccapDelayMs\":%u,\"hdmiPiccapPending\":%s,"
-                     "\"hdmiPiccapKeep\":%s,\"hdmiPiccapKept\":%s,"
                      "\"piccapHistogramWaitMs\":%u,\"histogramStartedAgoMs\":%lld,\"drmSeenAgoMs\":%lld,\"piccapWaitMs\":%llu,",
-                     hdmi_inputs, hdmi_input.active, piccap_forced() && requested_source == MODE_AUTO ? "true" : "false",
+                     hdmi_inputs, hdmi_input.active, hdmi_piccap_forced() ? "true" : "false",
                      hdmi_input.delay_ms, hdmi_input_pending() ? "true" : "false",
-                     hdmi_input.keep ? "true" : "false", hdmi_input.kept ? "true" : "false",
                      piccap_histogram_wait_ms,
                      histogram_started_at ? (long long)(now - histogram_started_at) : -1LL,
                      drm_seen_at ? (long long)(now - drm_seen_at) : -1LL,
-                     (unsigned long long)(piccap_wait_until() > now ? piccap_wait_until() - now : 0));
+                     (unsigned long long)(hdmi_piccap_forced() && piccap_wait_until() > now
+                                              ? piccap_wait_until() - now
+                                              : 0));
     used += snprintf(json + used, sizeof(json) - used, "\"calibrationMessage\":\"%s\",", report);
     used += snprintf(json + used, sizeof(json) - used,
                      "\"calibrationDraft\":{\"model\":\"%s\",\"points\":[",

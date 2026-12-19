@@ -20,23 +20,14 @@
  * - Replies from a cancelled or superseded request are ignored.
  * - PicCap is used only after the input has been on screen for delay_ms
  *   (default 2 s, 0-15 s), so a short visit does not start it. The
- *   histogram keeps the LEDs alive until the delay has passed. (Every PicCap
- *   start also waits after a histogram initialization or protected
- *   playback, see handover.h.)
+ *   histogram keeps the LEDs alive until the delay has passed. (A PicCap
+ *   start for a selected input also waits after a histogram initialization
+ *   or protected playback, see handover.h.)
  * - The delay counts as passed only on a reading taken after it ran out, so a
  *   user who already left the input never gets PicCap from an older reading.
  *   Once passed it stays passed for that input (changing the delay later does
  *   not stop a running PicCap); a new input, a reset or a stale timeout
  *   starts it again.
- * - Optional "keep" (off by default): once PicCap runs for a settled input,
- *   it keeps running while the foreground is confirmed to be no HDMI input
- *   (home screen, settings, apps). Restarting PicCap shortly after the
- *   histogram capture was initialized makes it reconnect for ~15-18 s on an LG
- *   C5, so a short trip to the home screen otherwise costs that time. The
- *   handover clears the latch on protected playback, on a failed or stale
- *   media probe, on any other confirmed HDMI input, when the input is no
- *   longer set to PicCap, on stale readings and whenever PicCap is not
- *   running; it never starts PicCap outside HDMI.
  */
 #define HDMI_INPUTS 4
 #define HDMI_MASK_ALL ((1u << HDMI_INPUTS) - 1)
@@ -61,9 +52,6 @@ static struct {
     uint64_t active_since;    /* first reading of the confirmed input */
     unsigned delay_ms;        /* time on screen before PicCap is used */
     bool settled;             /* a reading after the delay confirmed the input */
-    bool keep;                /* setting: keep PicCap outside HDMI until DRM or another input */
-    bool kept;                /* latch: PicCap from a settled input is being kept */
-    unsigned kept_input;      /* the input that set the latch */
 } hdmi_input = {.delay_ms = HDMI_DELAY_DEFAULT_MS};
 
 static bool hdmi_input_ready(uint64_t now) {
@@ -95,11 +83,6 @@ static inline bool hdmi_input_pending(void) {
     return hdmi_input_enabled(hdmi_input.active) && !hdmi_input.settled;
 }
 
-/* A reading confirmed the foreground recently (HDMI input or not). */
-static bool hdmi_input_known(uint64_t now) {
-    return hdmi_input.confirmed_at && now < hdmi_input.confirmed_at + HDMI_STALE_MS;
-}
-
 static void hdmi_input_cancel(void) {
     unsigned long token = hdmi_input.token;
     hdmi_input.busy = false;
@@ -119,7 +102,6 @@ static void hdmi_input_reset(void) {
     hdmi_input.next_read = hdmi_input.confirmed_at = 0;
     hdmi_input.candidate_since = hdmi_input.active_since = 0;
     hdmi_input.settled = false;
-    hdmi_input.kept = false;
 }
 
 static bool hdmi_input_reply(void *h, void *message, void *context) {
@@ -167,7 +149,6 @@ static void hdmi_input_tick(uint64_t now, bool enabled) {
     if (hdmi_input.active && now >= hdmi_input.confirmed_at + HDMI_STALE_MS) {
         hdmi_input.active = hdmi_input.candidate = 0;
         hdmi_input.settled = false;
-        hdmi_input.kept = false;
     }
     if (hdmi_input.busy || now < hdmi_input.next_read)
         return;

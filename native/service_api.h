@@ -158,7 +158,6 @@ static bool handover_request(void *h, void *m, const char *p) {
             "{\"returnValue\":false,\"errorText\":\"Could not save PicCap handover preference\"}");
     handover_enabled = enabled;
     protection = PLAYBACK_UNKNOWN;
-    media_valid = false;
     clear_samples = 0;
     clear_since = unknown_since = 0;
     next_media_probe = 0;
@@ -264,39 +263,6 @@ static bool hdmi_piccap_delay(void *h, void *m, void *ctx) {
 static bool piccap_histogram_wait(void *h, void *m, void *ctx) {
     (void)ctx;
     return hdmi_piccap_delay_request(h, m, true);
-}
-/* Keep PicCap outside HDMI: {"enabled":true|false}. */
-static bool hdmi_piccap_keep_set(void *h, void *m, bool enabled) {
-    if (!playback_json.lib || geteuid() != 0)
-        return respond(
-            h, m, "{\"returnValue\":false,\"errorText\":\"Root service and JSON-C are required\"}");
-    if (enabled != hdmi_input.keep) {
-        hdmi_input.keep = enabled;
-        if (!source_save(handover_enabled, requested_source)) {
-            hdmi_input.keep = !enabled;
-            return respond(
-                h, m,
-                "{\"returnValue\":false,\"errorText\":\"Could not save PicCap keep preference\"}");
-        }
-        if (!enabled)
-            hdmi_input.kept = false;
-    }
-    return respond(h, m,
-                   hdmi_input.keep ? "{\"returnValue\":true,\"hdmiPiccapKeep\":true}"
-                                   : "{\"returnValue\":true,\"hdmiPiccapKeep\":false}");
-}
-static bool hdmi_piccap_keep(void *h, void *m, void *ctx) {
-    (void)ctx;
-    PlaybackJson *j = &playback_json;
-    const char *p = payload(m);
-    void *root = j->lib && p ? playback_parse_exact(j, p) : NULL;
-    void *flag = root ? playback_field(j, root, "enabled") : NULL;
-    bool valid = flag && j->type(flag) == 1, enabled = valid && j->boolean(flag);
-    if (root)
-        j->put(root);
-    if (!valid)
-        return respond(h, m, "{\"returnValue\":false,\"errorText\":\"Expected enabled boolean\"}");
-    return hdmi_piccap_keep_set(h, m, enabled);
 }
 static bool hdmi_piccap(void *h, void *m, void *ctx) {
     (void)ctx;

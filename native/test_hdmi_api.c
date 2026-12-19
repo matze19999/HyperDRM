@@ -190,7 +190,7 @@ int main(void) {
     }
     assert(piccap_histogram_wait((void *)1, (void *)"{\"delayMs\":30000}", NULL));
     assert(strstr(answer, "\"piccapHistogramWaitMs\":30000") && piccap_histogram_wait_ms == 30000);
-    saved("\"hdmiPiccapDelayMs\":2000,\"hdmiPiccapKeep\":false,\"piccapHistogramWaitMs\":30000");
+    saved("\"hdmiPiccapDelayMs\":2000,\"piccapHistogramWaitMs\":30000}");
     piccap_histogram_wait_ms = 1;
     handover_load();
     assert(piccap_histogram_wait_ms == 30000 && hdmi_input.delay_ms == 2000);
@@ -225,32 +225,28 @@ int main(void) {
           "\"hdmiPiccapDrmDelayMs\":20000}\n", f);
     fclose(f);
     handover_load();
-    assert(piccap_histogram_wait_ms == 20000 && hdmi_input.mask == 2 && !hdmi_input.keep);
+    assert(piccap_histogram_wait_ms == 20000 && hdmi_input.mask == 2);
 
-    /* Keep PicCap outside HDMI: validation, persistence, MQTT, status. */
-    const char *keep_bad[] = {"{\"enabled\":1}", "{}", "", "{\"enabled\":\"true\"}", "{\"enabled\":true} x"};
-    for (size_t i = 0; i < sizeof(keep_bad) / sizeof(keep_bad[0]); i++) {
-        answer[0] = 0;
-        assert(hdmi_piccap_keep((void *)1, (void *)keep_bad[i], NULL));
-        assert(strstr(answer, "\"returnValue\":false") && !hdmi_input.keep);
-    }
-    assert(hdmi_piccap_keep((void *)1, (void *)"{\"enabled\":true}", NULL));
-    assert(strstr(answer, "\"hdmiPiccapKeep\":true") && hdmi_input.keep);
-    saved("\"hdmiPiccapKeep\":true");
-    hdmi_input.keep = false;
+    /* A file from a test build with the removed keep field loads, and the
+     * field is dropped on the next save; status and MQTT no longer report it. */
+    f = fopen(HANDOVER_PREF, "w");
+    assert(f);
+    fputs("{\"piccapHandover\":true,\"sourceMode\":\"Auto\",\"hdmiPiccap\":[2],\"hdmiPiccapDelayMs\":2000,"
+          "\"hdmiPiccapKeep\":true,\"piccapHistogramWaitMs\":20000}\n", f);
+    fclose(f);
     handover_load();
-    assert(hdmi_input.keep);
-    assert(status((void *)1, (void *)"{}", NULL) &&
-           strstr(answer, "\"hdmiPiccapKeep\":true,\"hdmiPiccapKept\":false"));
-    hdmi_input.kept = true;
-    mqtt_on_command("hyperdrm/hdr-test/set/hdmiPiccapKeep", "maybe");
-    assert(hdmi_input.keep && hdmi_input.kept);
-    mqtt_on_command("hyperdrm/hdr-test/set/hdmiPiccapKeep", "OFF");
-    assert(!hdmi_input.keep && !hdmi_input.kept);
-    saved("\"hdmiPiccapKeep\":false");
-    mqtt_on_command("hyperdrm/hdr-test/set/hdmiPiccapKeep", "ON");
-    assert(hdmi_input.keep);
-    mqtt_on_command("hyperdrm/hdr-test/set/hdmiPiccapKeep", "OFF");
+    assert(piccap_histogram_wait_ms == 20000 && hdmi_input.mask == 2);
+    assert(hdmi_piccap_delay((void *)1, (void *)"{\"delayMs\":3000}", NULL));
+    assert(hdmi_piccap_delay((void *)1, (void *)"{\"delayMs\":2000}", NULL));
+    {
+        char text[512] = {0};
+        f = fopen(HANDOVER_PREF, "r");
+        assert(f && fread(text, 1, sizeof(text) - 1, f) > 0);
+        fclose(f);
+        assert(!strstr(text, "Keep"));
+    }
+    assert(status((void *)1, (void *)"{}", NULL) && !strstr(answer, "Keep") && !strstr(answer, "Kept"));
+    mqtt_on_command("hyperdrm/hdr-test/set/hdmiPiccapKeep", "ON"); /* unknown key, ignored */
 
     /* Discovery and state for every entity fit the MQTT output queue. */
     mqtt.stage = MQTT_READY;
@@ -263,7 +259,8 @@ int main(void) {
     assert(strstr(mqtt_last_state, "\"hdmi2Piccap\":\"ON\"") &&
            strstr(mqtt_last_state, "\"hdmi1Piccap\":\"OFF\"") &&
            strstr(mqtt_last_state, "\"foregroundHdmi\":\"None\"") &&
-           strstr(mqtt_last_state, "\"hdmiPiccapDelayMs\":2000,\"hdmiPiccapKeep\":\"OFF\",\"piccapHistogramWaitMs\":20000"));
+           strstr(mqtt_last_state, "\"hdmiPiccapDelayMs\":2000,\"piccapHistogramWaitMs\":20000") &&
+           !strstr(mqtt_last_state, "Keep"));
     unlink(HANDOVER_PREF);
     unlink(TARGET_PREF);
     puts("PASS: HDMI API validation, persistence, legacy and corrupt preferences, status, MQTT commands and queue size");
