@@ -29,6 +29,7 @@
 #include "spatial_image.h"
 #include "diagnostics.h"
 #include "continuity.h"
+#include "color_tuning.h"
 #include "service_context.h"
 #include "connection_check.h"
 #define SERVICE "org.webosbrew.histogramhyperion.service"
@@ -57,6 +58,8 @@ static bool (*call_subscribe)(void *, const char *, const char *, Callback, void
 static void *(*vt_init)(bool (*)(void));
 static int (*vt_preset)(void *, int), (*vt_get)(void *, Histogram *), (*vt_finish)(void *);
 static CaptureContext capture_ctx = {.pending_letterbox = -1};
+static ColorTuning color_tuning = COLOR_TUNING_DEFAULT;
+static ColorTuningState color_tuning_state;
 static ReceiverLayoutContext receiver_layout;
 static CalibrationSessionContext calibration_ctx;
 /* Process-local LG diagnostics; no changes to the loaded LG library. */
@@ -278,6 +281,7 @@ int main(void) {
             mqtt_config_load();
         target_load(&playback_json, TARGET_PREF, &target);
         calibration_load(&playback_json, CALIBRATION_PREF);
+        color_tuning_load(&playback_json, COLOR_TUNING_PREF, &color_tuning);
     }
     reply = symbol(ls, "LSMessageReply");
     payload = symbol(ls, "LSMessageGetPayload");
@@ -312,6 +316,7 @@ int main(void) {
                         {"calibrationSession", calibration_session, 0},
                         {"calibrationDraft", draft_calibration, 0},
                         {"calibrationResult", report_calibration, 0},
+                        {"colorTuning", color_tuning_method, 0},
                         {NULL, NULL, 0}};
     if (!reg(SERVICE, &handle, &e) || !category(handle, "/", methods, NULL, NULL, &e) ||
         !attach(handle, loop, &e)) {

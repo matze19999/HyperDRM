@@ -1,4 +1,8 @@
 /* Capture scheduler and histogram processing. */
+/* Tuned region colors behind the last output, for the overlap fit while holding.
+   Without a color mode the hold keeps using the plain means, as before. */
+static unsigned char output_region_rgb[16][3];
+static bool output_region_tuned;
 static int tick(void *unused) {
     (void)unused;
     uint64_t now = milliseconds();
@@ -136,7 +140,9 @@ static int tick(void *unused) {
             (unsigned)(1500 - (now - capture_ctx.continuity.missing_at));
         OutputFrame frame =
             frame_build(held, receiver_layout.blends, receiver_layout.count, hold_duration,
-                        capture_ctx.overlap_applied && frame_overlap_response() ? capture_ctx.rgb : NULL);
+                        capture_ctx.overlap_applied && frame_overlap_response()
+                            ? (output_region_tuned ? output_region_rgb : capture_ctx.rgb)
+                            : NULL);
         bool failed = !frame_send(&frame, hold_duration, 0);
         frame_release(&frame);
         if (failed) {
@@ -200,15 +206,30 @@ static int tick(void *unused) {
     unsigned char boosted_mean[3];
     boost_color(capture_ctx.sent_rgb, boosted_mean);
     memcpy(capture_ctx.sent_rgb, boosted_mean, 3);
-    unsigned char mapped_rgb[16][3], stable_rgb[16][3];
-    calibration_colors(capture_ctx.rgb, mapped_rgb);
+    unsigned char mapped_rgb[16][3], stable_rgb[16][3], tuned_rgb[16][3];
+    /* Black bar detection and the status keep the plain means. */
+    /* The calibration wizard compares plain colors, so color modes pause there. */
+    bool tuned = !CALIBRATION_ACTIVE && color_tuning_active(&color_tuning);
+    if (tuned) {
+        /* The measured-rectangle profile already relies on linear means. */
+        ColorTuning effective = color_tuning;
+        if (linear_colors && effective.mean == TUNING_MEAN_ENCODED)
+            effective.mean = TUNING_MEAN_LINEAR;
+        color_tuning_frame(&color_tuning_state, &effective, hist, sample_start, tuned_rgb);
+    }
+    else
+        color_tuning_reset(&color_tuning_state);
+    const unsigned char (*region_rgb)[3] = tuned ? tuned_rgb : capture_ctx.rgb;
+    calibration_colors(region_rgb, mapped_rgb);
+    memcpy(output_region_rgb, region_rgb, sizeof(output_region_rgb));
+    output_region_tuned = tuned;
     for (unsigned i = 0; i < 16; i++)
         dark_color_filter(mapped_rgb[i], target.black_cutoff);
     continuity_frame(&capture_ctx.continuity, true, mapped_rgb, now, stable_rgb);
     receiver_layout.interpolation = receiver_layout.count && calibration_effective() != CAL_AVERAGE;
     bool resolve_overlap = frame_overlap_response() && !capture_ctx.preset && !capture_ctx.continuity.fading;
     OutputFrame frame = frame_build(stable_rgb, receiver_layout.blends, receiver_layout.count, 1500,
-                                    resolve_overlap ? capture_ctx.rgb : NULL);
+                                    resolve_overlap ? region_rgb : NULL);
     capture_ctx.overlap_applied = frame.overlap_applied;
     int failed = !frame_send(&frame, 1500, sample_start);
     frame_release(&frame);

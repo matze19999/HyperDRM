@@ -209,7 +209,7 @@ priority; per-instance LED output still needs verification on the TV.
 
 Save the receiver settings, then select **Test connection**. The test opens a separate nonblocking JSON connection, logs in with the saved token when present, and validates the LED layout. With **FlatBuffer** selected, it also opens the configured FlatBuffer port and waits for the receiver to confirm registration. HyperHDR can clear the connection's priority on disconnect, so the test checks every running instance before using a temporary priority. It requires the server's initial priority 140 and at least one of 235–249 to be unused. No test frames are sent. The result shows the tested transport, LED count, elapsed time and any error.
 
-The diagnostic line reports service version/root status, capture transition, playback classification, capture recovery count/time, age of the last histogram output and scheduled retry timing. PicCap reports its own connection status; histogram output age is not PicCap frame age. Color calibration, saturation, brightness and smoothing belong in Hyperion/HyperHDR; HyperDRM keeps neutral gains.
+The diagnostic line reports service version/root status, capture transition, playback classification, capture recovery count/time, age of the last histogram output and scheduled retry timing. PicCap reports its own connection status; histogram output age is not PicCap frame age. Color calibration, brightness and LED smoothing belong in Hyperion/HyperHDR; HyperDRM keeps neutral gains unless an optional color mode is selected (see [Color modes](#color-modes-and-scene-cut-smoothing)).
 
 Before PicCap starts, its endpoint is read through getSettings. Matching settings are reused. Otherwise setSettings updates only address, port and unix-socket:false; the official implementation restarts PicCap itself, so the controller checks status rather than issuing another start. Endpoint changes are saved by PicCap and remain after disabling handover. Changing the receiver stops the managed PicCap session before configuring the new endpoint. Settings errors/timeouts stop PicCap before histogram fallback, with a cooldown to avoid rapid restarts.
 
@@ -239,6 +239,79 @@ ambiguous lower corner, only the two adjoining corner sections are eligible.
 The measurements are from one OLED65G42LW. Use **Auto** for the regular G4 profile.
 
 The model-specific wizard's H.264 stimulus can be rebuilt with `python build_response_calibration_video.py --ffmpeg /path/to/ffmpeg`. **Measure rim anchors** is available for custom perimeter profiles.
+
+## Color modes and scene-cut smoothing
+
+LG reports, for each of 16 picture regions, how many sampled pixels have each
+red, green and blue level (three separate 256-bin histograms), refreshed about
+every 150 ms. HyperDRM turns them into one color per region. By default it uses
+the plain per-channel average, exactly as before. Everything below is optional
+and off by default.
+
+**In the app:** open **Receiver** and use **HyperDRM capture**. Changes apply
+immediately and are kept after a restart.
+
+| Color mode | What it does | Compared with PicCap* |
+|---|---|---|
+| Original (default) | Plain average of each region | ΔE 20, brightness 86 %, saturation 83 % |
+| Natural | Dark pixels dim a region a little less, 15 % more saturation | ΔE 20, brightness 92 %, saturation 101 % |
+| Bright | Averages in linear light, so mixed regions do not turn murky; dark parts dim a region half as much; 20 % more saturation | ΔE 25, brightness 131 %, saturation 119 % |
+| Vivid | Bright pixels count more, 30 % more saturation | ΔE 33, brightness 173 %, saturation 139 % |
+
+**Smoothing with instant scene cuts** softens color changes with a 150 ms time
+constant but jumps at once when the histograms change sharply (a hard cut).
+Lower the receiver's own smoothing when you use it, otherwise colors are
+smoothed twice.
+
+**Home Assistant:** with MQTT enabled, **Color mode** and **Scene-cut
+smoothing** appear on the HyperDRM device, so an automation can switch modes by
+content, for example Vivid while a cartoon channel or kids app is on and
+Natural otherwise.
+For fine tuning, the device also has **Color average**, **Color dark
+ignore**, **Color saturation**, **Color smoothing** and **Scene-cut threshold**
+(the `colorTuning` keys below). They are disabled by default; enable them under
+the device's configuration entities in Home Assistant. Values set there are
+saved on the TV like any other setting and show as **Custom** in the app.
+The last custom combination is kept when you switch to a preset: the app's
+**Color mode** button cycles Original, Natural, Bright, Vivid, Custom, and
+Home Assistant can select **Custom** to restore it.
+
+\*Measured once on an LG OLED65C5 with a 70-second demo clip, 247 LEDs,
+against PicCap on the same TV and HyperHDR settings, with the "Measured LED
+positions" profile (linear averages), by recording the LED colors HyperHDR
+sends and aligning the recordings in time. Brightness and saturation are CIE
+lightness (L\*) and chroma relative to PicCap = 100 %. ΔE is the mean CIE76
+color difference per LED: below 2 is invisible, above 10 clearly visible. Much
+of the remaining ΔE comes from timing (LG refreshes the histograms only every
+~150 ms), and fitted color corrections did not clearly beat Original. So the
+modes change the look, not the per-LED accuracy; Natural is the closest look
+to PicCap.
+
+**Service API** (all keys optional, the app uses the same method):
+
+```sh
+S=luna://org.webosbrew.histogramhyperion.service
+luna-send -n 1 $S/colorTuning '{}'    # settings, last change score, detected cuts
+luna-send -n 1 $S/colorTuning '{"mean":"encoded","darkIgnore":25,"saturation":115}'
+luna-send -n 1 $S/colorTuning '{"smoothing":150,"cut":20}'
+```
+
+| Key | Values (default) | Effect |
+|---|---|---|
+| `mean` | `encoded` (default), `linear`, `highlight` | Average of the encoded levels; average in linear light; linear average weighted towards bright pixels |
+| `darkIgnore` | 0-100 (0) | Percent by which pixels darker than level 20 stop diluting a region |
+| `saturation` | 50-200 (100) | Saturation in percent at constant luminance, without clipping the hue |
+| `smoothing` | 0-2000 (0) | Smoothing time constant in ms, in linear light |
+| `cut` | 0-255 (0) | Histogram change score that counts as a scene cut and skips smoothing; about 20 suits movies |
+| `customMean`, `customDarkIgnore`, `customSaturation` | as above (none) | The saved Custom mode. Updated automatically whenever `mean`, `darkIgnore` and `saturation` match no preset |
+
+Settings are saved in `color-tuning.json`. Black bar detection, the status and
+the calibration wizard always use the plain averages; color modes pause while
+calibration runs. The measured-rectangle profile keeps its linear
+averages when `mean` is `encoded`. Because LG reports the three channels
+separately, `darkIgnore` and `highlight` pair them by rank (darkest red with
+darkest green and blue). This is exact for neutral, single-colored and dark
+parts of a region and an estimate elsewhere.
 
 ## Color continuity and guided calibration
 
@@ -379,7 +452,7 @@ receiver and **Not supported** for Hyperion. The same data is available as
 
 The app shows the base topic `hyperdrm/hdr-<id>`. Home Assistant discovers
 lighting, autostart, handover, source, receiver settings, capture interval,
-calibration profile and connection diagnostics. The retained `state` JSON
+calibration profile, color mode and connection diagnostics. The retained `state` JSON
 contains current settings, the custom calibration, source and connection state,
 and black-bar status. The retained `availability` topic uses `online` and
 `offline`. There are no per-frame values or diagnostic counters.
@@ -397,6 +470,9 @@ may close the old connection before returning a result.
 | `blackCutoff` | Integer 0–64, where 0 disables the filter |
 | `output` | `json` or `flatbuffer` (HyperHDR only) |
 | `geometry` | `rim` or `rectangles` |
+| `colorMode` | `Original`, `Natural`, `Bright`, `Vivid` or `Custom` (the last saved custom values; rejected until there are some) |
+| `sceneCuts` | `ON` or `OFF` (smoothing with instant scene cuts) |
+| `colorMean`, `colorDarkIgnore`, `colorSaturation`, `colorSmoothing`, `colorCut` | One `colorTuning` value each: `encoded`/`linear`/`highlight` or a whole number in its range |
 | `calibration` | JSON with `profile` and optional `model`, `points`, `geometry` and `rectangles`, using the same format as app settings |
 | `receiverSettings` | JSON with `host`, `port`, `receiver` and optional `output`, `piccapPort`, `captureIntervalMs`, `blackCutoff`, `token` and `clearToken` |
 | `token`, `clearToken` | New receiver API token or `PRESS` to clear |

@@ -122,6 +122,15 @@ static const struct MqttEntity {
     {"number", "blackCutoff", "Black cutoff", "\"min\":0,\"max\":64,\"step\":1,\"mode\":\"box\"", true},
     {"select", "geometry", "Calibration geometry", "\"options\":[\"rim\",\"rectangles\"]", true},
     {"select", "profile", "Calibration profile", "\"options\":[\"auto\",\"g4\",\"average\",\"custom\",\"g4-overlap\",\"measured\"]", true},
+    {"select", "colorMode", "Color mode", "\"options\":[\"Original\",\"Natural\",\"Bright\",\"Vivid\",\"Custom\"]", true},
+    {"switch", "sceneCuts", "Scene-cut smoothing", MQTT_SWITCH, true},
+#define MQTT_HIDDEN ",\"entity_category\":\"config\",\"enabled_by_default\":false"
+    {"select", "colorMean", "Color average", "\"options\":[\"encoded\",\"linear\",\"highlight\"]" MQTT_HIDDEN, true},
+    {"number", "colorDarkIgnore", "Color dark ignore", "\"min\":0,\"max\":100,\"step\":5,\"mode\":\"slider\",\"unit_of_measurement\":\"%\"" MQTT_HIDDEN, true},
+    {"number", "colorSaturation", "Color saturation", "\"min\":50,\"max\":200,\"step\":5,\"mode\":\"slider\",\"unit_of_measurement\":\"%\"" MQTT_HIDDEN, true},
+    {"number", "colorSmoothing", "Color smoothing", "\"min\":0,\"max\":2000,\"step\":10,\"mode\":\"box\",\"unit_of_measurement\":\"ms\"" MQTT_HIDDEN, true},
+    {"number", "colorCut", "Scene-cut threshold", "\"min\":0,\"max\":255,\"step\":1,\"mode\":\"box\"" MQTT_HIDDEN, true},
+#undef MQTT_HIDDEN
     {"button", "test", "Test receiver connection", "\"payload_press\":\"PRESS\"", true},
     {"button", "clearToken", "Clear receiver API token", "\"payload_press\":\"PRESS\"", true}
 };
@@ -180,7 +189,7 @@ static bool mqtt_publish_state(uint64_t now) {
                      "\"running\":\"%s\",\"autostart\":\"%s\",\"piccapHandover\":\"%s\","
                      "\"blackBarDetection\":\"%s\",\"inputPreview\":\"%s\","
                      "\"receiver\":\"%s\",\"host\":\"%s\",\"port\":%u,\"piccapPort\":%u,"
-                     "\"captureIntervalMs\":%u,\"blackCutoff\":%u,\"output\":\"%s\",\"profile\":\"%s\",\"effectiveProfile\":\"%s\",\"geometry\":\"%s\","
+                     "\"captureIntervalMs\":%u,\"blackCutoff\":%u,\"colorMode\":\"%s\",\"sceneCuts\":\"%s\",\"colorMean\":\"%s\",\"colorDarkIgnore\":%u,\"colorSaturation\":%u,\"colorSmoothing\":%u,\"colorCut\":%u,\"output\":\"%s\",\"profile\":\"%s\",\"effectiveProfile\":\"%s\",\"geometry\":\"%s\","
                      "\"piccapInstalled\":%s,\"piccapConnected\":%s,\"tokenSet\":%s,\"mqtt\":{"
                      "\"enabled\":true,\"host\":\"%s\",\"port\":%u,\"username\":%s,\"passwordSet\":%s},"
                      "\"customProfile\":{\"model\":\"%s\",\"geometry\":\"%s\",\"points\":[",
@@ -194,6 +203,9 @@ static bool mqtt_publish_state(uint64_t now) {
                      boot_enabled() ? "ON" : "OFF", handover_enabled ? "ON" : "OFF",
                      target.black_bar_detection_disabled ? "OFF" : "ON", input_preview_status(),
                      target.receiver, target.host, target.port, target.piccap_port, target_capture_interval(&target), target.black_cutoff,
+                     color_tuning_mode_name(&color_tuning), color_tuning.smoothing && color_tuning.cut ? "ON" : "OFF",
+                     color_tuning_mean_name(color_tuning.mean), color_tuning.dark_ignore, color_tuning.saturation,
+                     color_tuning.smoothing, color_tuning.cut,
                      target_flatbuffer(&target) ? "flatbuffer" : "json",
                      calibration_key(calibration.kind), calibration_key(calibration_effective()),
                      calibration.rect_geometry ? "rectangles" : "rim",
@@ -344,6 +356,31 @@ static void mqtt_on_command(const char *topic, const char *value) {
         snprintf(body, sizeof(body), "{\"profile\":\"%s\",\"geometry\":\"%.10s\"}",
                  calibration_key(calibration.kind), value);
         set_calibration_request(NULL, NULL, body);
+    } else if (!strcmp(key, "colorMode") || (!strcmp(key, "sceneCuts") && (on || off))) {
+        bool mode = !strcmp(key, "colorMode");
+        if (color_tuning_set(mode ? value : NULL, mode ? -1 : on))
+            strcpy(result, "{\"returnValue\":true}");
+    } else if (!strcmp(key, "colorMean") || !strcmp(key, "colorDarkIgnore") ||
+               !strcmp(key, "colorSaturation") || !strcmp(key, "colorSmoothing") || !strcmp(key, "colorCut")) {
+        static const char *const names[][2] = {{"colorMean", "mean"}, {"colorDarkIgnore", "darkIgnore"},
+                                               {"colorSaturation", "saturation"}, {"colorSmoothing", "smoothing"},
+                                               {"colorCut", "cut"}};
+        const char *name = "";
+        for (unsigned i = 0; i < sizeof(names) / sizeof(*names); i++)
+            if (!strcmp(key, names[i][0]))
+                name = names[i][1];
+        char *end = NULL, body[64];
+        double number = strtod(value, &end);
+        bool mean = !strcmp(key, "colorMean");
+        /* Home Assistant sends numbers as "115" or "115.0"; only whole values are accepted. */
+        if (mean ? strlen(value) <= 9 && !strpbrk(value, "\"\\")
+                 : end != value && !*end && number >= 0 && number <= 2000 && number == (unsigned)number) {
+            if (mean)
+                snprintf(body, sizeof(body), "{\"%s\":\"%s\"}", name, value);
+            else
+                snprintf(body, sizeof(body), "{\"%s\":%u}", name, (unsigned)number);
+            color_tuning_request(NULL, NULL, body);
+        }
     } else if (!strcmp(key, "test") && !strcmp(value, "PRESS")) {
         if (test_begin(&target, milliseconds()))
             strcpy(result, "{\"returnValue\":true}");

@@ -1,5 +1,6 @@
 #define main service_entry_point
 #define TARGET_PREF "/tmp/hyperdrm-mqtt-test-target.json"
+#define COLOR_TUNING_PREF "/tmp/hyperdrm-mqtt-test-color-tuning.json"
 #include "service.c"
 #undef main
 #include <assert.h>
@@ -150,8 +151,57 @@ int main(void) {
     assert(loaded.capture_interval == 100);
     unlink(TARGET_PREF);
 
+    char color_topic[96];
+    snprintf(color_topic, sizeof(color_topic), "hyperdrm/%s/set/colorMode", mqtt_config.id);
+    mqtt_on_command(color_topic, "Custom");
+    assert(!memcmp(&color_tuning, &COLOR_TUNING_DEFAULT, sizeof(color_tuning)));
+    mqtt_on_command(color_topic, "Vivid");
+    assert(color_tuning.mean == TUNING_MEAN_HIGHLIGHT && color_tuning.dark_ignore == 50 &&
+           color_tuning.saturation == 130 && color_tuning.smoothing == 0);
+    snprintf(color_topic, sizeof(color_topic), "hyperdrm/%s/set/sceneCuts", mqtt_config.id);
+    mqtt_on_command(color_topic, "ON");
+    assert(color_tuning.smoothing == TUNING_SCENE_SMOOTHING && color_tuning.cut == TUNING_SCENE_CUT &&
+           color_tuning.saturation == 130);
+    mqtt_service_tick(now + 230);
+    mqtt_service_tick(now + 235);
+    check_publications(sockets[1]);
+    assert(strstr(state_json, "\"colorMode\":\"Vivid\",\"sceneCuts\":\"ON\""));
+    assert(strstr(state_json, "\"colorMean\":\"highlight\",\"colorDarkIgnore\":50,\"colorSaturation\":130"));
+    snprintf(color_topic, sizeof(color_topic), "hyperdrm/%s/set/colorSaturation", mqtt_config.id);
+    mqtt_on_command(color_topic, "115.0");
+    assert(color_tuning.saturation == 115 && color_tuning.mean == TUNING_MEAN_HIGHLIGHT);
+    mqtt_on_command(color_topic, "115.5");
+    mqtt_on_command(color_topic, "500");
+    mqtt_on_command(color_topic, "abc");
+    assert(color_tuning.saturation == 115);
+    snprintf(color_topic, sizeof(color_topic), "hyperdrm/%s/set/colorMean", mqtt_config.id);
+    mqtt_on_command(color_topic, "sharp\"");
+    mqtt_on_command(color_topic, "bogus");
+    assert(color_tuning.mean == TUNING_MEAN_HIGHLIGHT);
+    mqtt_on_command(color_topic, "encoded");
+    snprintf(color_topic, sizeof(color_topic), "hyperdrm/%s/set/colorDarkIgnore", mqtt_config.id);
+    mqtt_on_command(color_topic, "25");
+    assert(!strcmp(color_tuning_mode_name(&color_tuning), "Natural"));
+    /* Smoothing without a cut threshold is not scene-cut smoothing. */
+    snprintf(color_topic, sizeof(color_topic), "hyperdrm/%s/set/colorCut", mqtt_config.id);
+    mqtt_on_command(color_topic, "0");
+    assert(color_tuning.cut == 0 && color_tuning.smoothing == TUNING_SCENE_SMOOTHING);
+    mqtt_service_tick(now + 240);
+    mqtt_service_tick(now + 245);
+    check_publications(sockets[1]);
+    assert(strstr(state_json, "\"colorMode\":\"Natural\",\"sceneCuts\":\"OFF\""));
+    snprintf(color_topic, sizeof(color_topic), "hyperdrm/%s/set/colorMode", mqtt_config.id);
+    mqtt_on_command(color_topic, "Custom"); /* the last non-preset step was kept */
+    assert(color_tuning.mean == TUNING_MEAN_ENCODED && color_tuning.saturation == 115 &&
+           color_tuning.dark_ignore == 50);
+    mqtt_on_command(color_topic, "Natural");
+    ColorTuning saved = COLOR_TUNING_DEFAULT;
+    color_tuning_load(&playback_json, COLOR_TUNING_PREF, &saved);
+    assert(!memcmp(&saved, &color_tuning, sizeof(saved)));
+    unlink(COLOR_TUNING_PREF);
+
     close(sockets[1]);
     mqtt_service_tick(now + 250);
     assert(mqtt.stage == MQTT_DOWN && mqtt.retry == now + 5250);
-    puts("PASS: MQTT handshake, discovery, private credentials, retained command rejection, validated settings round trip and disconnect");
+    puts("PASS: MQTT handshake, discovery, private credentials, retained command rejection, validated settings round trip, color mode commands and disconnect");
 }

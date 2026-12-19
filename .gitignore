@@ -52,3 +52,6 @@ service/mqtt.json
 service/target.json
 service/calibration.json
 service/handover.json
+
+test-color_tuning
+service/color-tuning.json

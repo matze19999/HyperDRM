@@ -1,5 +1,6 @@
 /* Luna API handlers. Included after the shared runtime context. */
 #include "service_calibration.h"
+#include "color_tuning_config.h"
 static bool start_failure(void *h, void *m, const char *message) {
     retry_update(&retries, boot_enabled() && geteuid() == 0, false, milliseconds());
     char json[512];
@@ -250,3 +251,50 @@ static bool test_connection(void *h, void *m, void *ctx) {
     return respond(h, m, "{\"returnValue\":true,\"testing\":true}");
 }
 #include "service_status.h"
+
+/* Optional histogram color evaluation; every option is off by default.
+ * {} reports the settings, any subset of the keys changes and saves them. */
+static bool color_tuning_request(void *h, void *m, const char *p) {
+    ColorTuning next = color_tuning;
+    if (!playback_json.lib || !color_tuning_parse(&playback_json, p, &next))
+        return respond(h, m,
+                       "{\"returnValue\":false,\"errorText\":\"Expected mean (encoded, linear, "
+                       "highlight), darkIgnore 0-100, saturation 50-200, smoothing 0-2000 ms, "
+                       "cut 0-255\"}");
+    if (memcmp(&next, &color_tuning, sizeof(next)) != 0) {
+        if (!color_tuning_save(COLOR_TUNING_PREF, &next))
+            return respond(h, m,
+                           "{\"returnValue\":false,\"errorText\":\"Could not save color tuning\"}");
+        color_tuning = next;
+        color_tuning_reset(&color_tuning_state);
+    }
+    char settings[256], json[448];
+    color_tuning_json(&color_tuning, settings, sizeof(settings));
+    snprintf(json, sizeof(json),
+             "{\"returnValue\":true,\"settings\":%s,\"active\":%s,\"lastChange\":%.1f,"
+             "\"cuts\":%u}",
+             settings, color_tuning_active(&color_tuning) ? "true" : "false",
+             color_tuning_state.last_change, color_tuning_state.cuts);
+    return respond(h, m, json);
+}
+/* Sets the color mode or scene-cut switch the way the app does (used by MQTT). */
+static bool color_tuning_set(const char *mode, int scene_cuts) {
+    ColorTuning next = color_tuning;
+    if (mode && !color_tuning_apply_mode(&next, mode))
+        return false;
+    if (scene_cuts >= 0) {
+        next.smoothing = scene_cuts ? TUNING_SCENE_SMOOTHING : 0;
+        next.cut = scene_cuts ? TUNING_SCENE_CUT : 0;
+    }
+    if (memcmp(&next, &color_tuning, sizeof(next)) != 0) {
+        if (!color_tuning_save(COLOR_TUNING_PREF, &next))
+            return false;
+        color_tuning = next;
+        color_tuning_reset(&color_tuning_state);
+    }
+    return true;
+}
+static bool color_tuning_method(void *h, void *m, void *ctx) {
+    (void)ctx;
+    return color_tuning_request(h, m, payload(m));
+}
