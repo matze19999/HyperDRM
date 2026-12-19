@@ -214,7 +214,8 @@ static bool hdmi_piccap_request(void *h, void *m, const char *p) {
 }
 /* PicCap waits, both {"delayMs":N}:
  * - wait=false: time an HDMI input must be on screen, 0-15000 ms;
- * - wait=true: time after the histogram capture started, 0-30000 ms. */
+ * - wait=true: time after the last histogram start or protected playback before
+ *   PicCap starts for a selected HDMI input, 0-30000 ms. */
 static bool hdmi_piccap_delay_set(void *h, void *m, long ms, bool wait) {
     if (!playback_json.lib || geteuid() != 0)
         return respond(

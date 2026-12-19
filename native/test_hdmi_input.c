@@ -385,11 +385,17 @@ int main(void){
  {
   FILE *old=fopen(HANDOVER_PREF,"w");assert(old);
   fputs("{\"piccapHandover\":true,\"sourceMode\":\"Auto\"}\n",old);fclose(old);
-  hdmi_input.mask=7;hdmi_input.delay_ms=1234;piccap_histogram_wait_ms=PICCAP_HISTOGRAM_WAIT_DEFAULT_MS;
-  handover_enabled=false;requested_source=MODE_HYPERDRM;
+  /* Missing fields leave the current values untouched... */
+  hdmi_input.mask=7;hdmi_input.delay_ms=1234;handover_enabled=false;requested_source=MODE_HYPERDRM;
   handover_load();
-  assert(handover_enabled && requested_source==MODE_AUTO && hdmi_input.mask==7); /* load keeps defaults for missing fields */
-  hdmi_input.mask=0;hdmi_input.delay_ms=HDMI_DELAY_DEFAULT_MS;hdmi_input_reset();
+  assert(handover_enabled && requested_source==MODE_AUTO && hdmi_input.mask==7 && hdmi_input.delay_ms==1234);
+  /* ...so a fresh process (defaults) loading the old file ends up with no
+   * input selected and the default values; the timing below runs on that. */
+  hdmi_input.mask=0;hdmi_input.delay_ms=HDMI_DELAY_DEFAULT_MS;piccap_histogram_wait_ms=PICCAP_HISTOGRAM_WAIT_DEFAULT_MS;
+  handover_enabled=false;requested_source=MODE_HYPERDRM;hdmi_input_reset();
+  handover_load();
+  assert(handover_enabled && requested_source==MODE_AUTO && hdmi_input.mask==0 &&
+         hdmi_input.delay_ms==2000 && piccap_histogram_wait_ms==20000);
   const char *clear_app="[{\"type\":\"media\",\"is_foreground\":true,\"resource\":[{\"resource\":\"VDEC\"}]}]";
   handover_cooldown=0;media_busy=false;next_media_probe=0;media_answer=clear_app;
   for(int pass=0;pass<3;pass++){
