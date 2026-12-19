@@ -39,9 +39,9 @@ static OutputFrame frame_build(const unsigned char colors[16][3], const LedBlend
             regions, plane, target.black_cutoff, response, calibration_revision());
         if (!frame.overlap_applied)
             spatial_plane(colors, plane);
-        /* Hyperion treats a nonempty format as a named image codec. */
-        frame.line = spatial_rgb_command_format(plane, PRIORITY, duration,
-                                                !strcmp(target.receiver, "Hyperion") ? "" : "rgb");
+        /* Hyperion requires the format field to be absent for raw RGB. */
+        bool include_rgb_format = strcmp(target.receiver, "Hyperion") != 0;
+        frame.line = spatial_rgb_command_with_format(plane, PRIORITY, duration, include_rgb_format);
         return frame;
     }
     frame.line = region_command(colors, mapping, count, duration);
