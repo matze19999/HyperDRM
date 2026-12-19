@@ -90,7 +90,10 @@ static bool status(void *h, void *m, void *ctx) {
                      (unsigned long long)(hdmi_piccap_forced() && piccap_wait_until() > now
                                               ? piccap_wait_until() - now
                                               : 0));
-    used += snprintf(json + used, sizeof(json) - used, "\"calibrationMessage\":\"%s\",", report);
+    char tuning[256];
+    color_tuning_json(&color_tuning, tuning, sizeof(tuning));
+    used += snprintf(json + used, sizeof(json) - used, "\"calibrationMessage\":\"%s\",\"colorTuning\":%s,",
+                     report, tuning);
     used += snprintf(json + used, sizeof(json) - used,
                      "\"calibrationDraft\":{\"model\":\"%s\",\"points\":[",
                      calibration_ctx.draft.model);

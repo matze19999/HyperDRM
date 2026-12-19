@@ -1,6 +1,6 @@
 'use strict';
 /* Color mode and scene-cut smoothing for histogram capture (colorTuning). */
-(function() {
+var applyColorTuningStatus = (function() {
     var modeButton = document.getElementById('colorMode');
     var cutsButton = document.getElementById('sceneCuts');
     var status = document.getElementById('colorTuningStatus');
@@ -77,10 +77,12 @@
         var on = settings.smoothing > 0 && settings.cut > 0;
         change(on ? { smoothing: 0, cut: 0 } : { smoothing: SMOOTHING, cut: CUT });
     };
-    /* Read without the action error banner: older services lack the method. */
-    callUri('luna://org.webosbrew.histogramhyperion.service/colorTuning', function(result) {
-        settings = result && result.returnValue !== false && result.settings ? result.settings : null;
+    function update(next) {
+        if (busy) return;
+        settings = next;
         show();
-    }, {});
-    show();
+    }
+
+    update(colorTuningStatus);
+    return update;
 })();

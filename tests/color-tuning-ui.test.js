@@ -17,11 +17,14 @@ function run(serviceSupports, initial) {
     }
     const context = {
         document: { getElementById: id => elements[id] },
-        callUri(uri, done, data) { done(reply(uri, data || {})); },
+        colorTuningStatus: serviceSupports ? Object.assign({}, settings) : null,
         call(method, done, data) { done(reply('luna://org.webosbrew.histogramhyperion.service/' + method, data || {})); }
     };
     vm.runInNewContext(fs.readFileSync('app/color-tuning.js', 'utf8'), context);
-    return { elements, requests, settings: () => settings };
+    return {
+        elements, requests, settings: () => settings,
+        refresh() { context.applyColorTuningStatus(serviceSupports ? Object.assign({}, settings) : null); }
+    };
 }
 
 /* An older service without the method disables both controls. */
@@ -29,7 +32,7 @@ let ui = run(false);
 assert(ui.elements.colorMode.disabled && ui.elements.sceneCuts.disabled);
 assert.equal(ui.elements.colorMode.textContent, 'Color mode: Unavailable');
 ui.elements.colorMode.onclick.call(ui.elements.colorMode);
-assert.equal(ui.requests.length, 1);
+assert.equal(ui.requests.length, 0);
 
 /* Presets cycle Original -> Natural -> Bright -> Vivid -> Original. */
 ui = run(true);
@@ -45,16 +48,17 @@ for (const [name, mean, dark, sat] of expected) {
     assert(ui.elements.colorTuningStatus.textContent.startsWith(name + ':'));
 }
 
-/* Values set through the API show as Custom; the next press returns to Original. */
-Object.assign(ui.settings(), { saturation: 140 });
-mode.onclick.call(mode);
-assert.equal(mode.textContent, 'Color mode: Natural');
-ui.settings().saturation = 140;
-cuts.onclick.call(cuts);
+/* A status refresh shows external changes before the next button press. */
+Object.assign(ui.settings(), { saturation: 140, smoothing: 150, cut: 20 });
+const requestsBeforeRefresh = ui.requests.length;
+ui.refresh();
+assert.equal(ui.requests.length, requestsBeforeRefresh);
 assert.equal(mode.textContent, 'Color mode: Custom');
 assert(ui.elements.colorTuningStatus.textContent.includes('saturation 140 %'));
+assert.equal(cuts.getAttribute('aria-checked'), 'true');
 mode.onclick.call(mode);
 assert.equal(mode.textContent, 'Color mode: Original');
+assert.deepStrictEqual(ui.requests[ui.requests.length - 1].data, { mean: 'encoded', darkIgnore: 0, saturation: 100 });
 
 /* Saved custom values come after Vivid and are kept while cycling. */
 Object.assign(ui.settings(), { customMean: 'highlight', customDarkIgnore: 40, customSaturation: 125 });
@@ -71,7 +75,6 @@ assert.equal(mode.textContent, 'Color mode: Original');
 
 /* Scene-cut smoothing toggles both values together. */
 assert.equal(cuts.getAttribute('aria-checked'), 'true');
-assert.deepStrictEqual(ui.requests.filter(r => 'smoothing' in r.data)[0].data, { smoothing: 150, cut: 20 });
 cuts.onclick.call(cuts);
 assert.equal(cuts.getAttribute('aria-checked'), 'false');
 assert.equal(cuts.textContent, 'Smoothing with instant scene cuts: Off');
