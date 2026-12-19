@@ -88,8 +88,8 @@ static inline bool spatial_g4_overlap(const unsigned char regions[16][3], unsign
     return spatial_edge_response(regions, out, cutoff, &g4_response, 0);
 }
 
-static char *spatial_rgb_command_format(const unsigned char *plane, unsigned priority, unsigned duration,
-                                        const char *format) {
+static char *spatial_rgb_command_with_format(const unsigned char *plane, unsigned priority,
+                                              unsigned duration, bool include_rgb_format) {
     const char alphabet[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     size_t capacity = SPATIAL_PIXELS * 4 + 256;
     char *line = malloc(capacity);
@@ -97,9 +97,10 @@ static char *spatial_rgb_command_format(const unsigned char *plane, unsigned pri
         return NULL;
     size_t used = snprintf(line, capacity,
                            "{\"command\":\"image\",\"priority\":%u,\"duration\":%u,\"origin\":"
-                           "\"HyperDRM\",\"imagewidth\":%u,\"imageheight\":%u,\"format\":\"%s\","
+                           "\"HyperDRM\",\"imagewidth\":%u,\"imageheight\":%u,%s"
                            "\"name\":\"Histogram colors\",\"imagedata\":\"",
-                           priority, duration, SPATIAL_WIDTH, SPATIAL_HEIGHT, format);
+                           priority, duration, SPATIAL_WIDTH, SPATIAL_HEIGHT,
+                           include_rgb_format ? "\"format\":\"rgb\"," : "");
     for (unsigned i = 0; i < SPATIAL_PIXELS; i++) {
         const unsigned char *color = plane + i * 3;
         line[used++] = alphabet[color[0] >> 2];
@@ -114,7 +115,7 @@ static char *spatial_rgb_command_format(const unsigned char *plane, unsigned pri
     return line;
 }
 static inline char *spatial_rgb_command(const unsigned char *plane, unsigned priority, unsigned duration) {
-    return spatial_rgb_command_format(plane, priority, duration, "rgb");
+    return spatial_rgb_command_with_format(plane, priority, duration, true);
 }
 static char *spatial_image_command_duration(const unsigned char regions[16][3], unsigned priority,
                                             unsigned duration) {

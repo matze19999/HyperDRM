@@ -311,6 +311,9 @@ int main(void) {
                         {"mqttSettings", mqtt_settings, 0},
                         {"mqttStatus", mqtt_status, 0},
                         {"sourceMode", source_mode, 0},
+                        {"hdmiPiccap", hdmi_piccap, 0},
+                        {"hdmiPiccapDelay", hdmi_piccap_delay, 0},
+                        {"piccapHistogramWait", piccap_histogram_wait, 0},
                         {"testConnection", test_connection, 0},
                         {"calibration", set_calibration, 0},
                         {"calibrationSession", calibration_session, 0},
@@ -336,6 +339,7 @@ int main(void) {
     if (scheduler.id)
         remove_source(scheduler.id);
     input_preview_cancel();
+    hdmi_input_cancel();
     power_state_cancel();
     mqtt_close(milliseconds(), NULL);
     stream_close(milliseconds());

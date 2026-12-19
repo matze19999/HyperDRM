@@ -15,14 +15,14 @@ function checkServiceVersion(result) {
     warning.style.display = versionCompatible ? 'none' : 'block';
     document.getElementById('reloadService').style.display = versionCompatible ? 'none' : 'inline-block';
     warning.textContent = versionCompatible ? '' : 'App ' + HYPERDRM_APP_VERSION + ' / service ' + (result.version || 'unknown') + '. The installed service does not match this app. Finish the update, then select Reload service before changing settings. Reloading briefly stops ambient lighting.';
-    ['start', 'autostart', 'handover', 'saveTarget', 'testConnection', 'calibrateOverlap', 'calibrate', 'validateCalibration', 'saveProfile'].forEach(function(id) {
+    ['start', 'autostart', 'handover', 'hdmi1', 'hdmi2', 'hdmi3', 'hdmi4', 'hdmiDelay', 'histogramWait', 'saveTarget', 'testConnection', 'calibrateOverlap', 'calibrate', 'validateCalibration', 'saveProfile'].forEach(function(id) {
         var button = document.getElementById(id);
         if (!versionCompatible) {
             button.versionBlocked = true;
             button.disabled = true;
         } else if (button.versionBlocked) {
             button.versionBlocked = false;
-            button.disabled = id === 'handover' ? !result.piccapInstalled : id === 'testConnection' && connectionTestBusy(result.connectionTest);
+            button.disabled = id === 'handover' ? !result.piccapInstalled : id === 'hdmiDelay' || id === 'histogramWait' ? false : id.indexOf('hdmi') === 0 ? hdmiDisabled(result, Number(id.slice(4))) : id === 'testConnection' && connectionTestBusy(result.connectionTest);
         }
     });
 }
@@ -69,14 +69,14 @@ function showProfile() {
 }
 
 function call(method, done, data) {
-    if (!versionCompatible && ['start', 'autostart', 'handover', 'settings', 'blackBarDetection', 'testConnection', 'calibration', 'calibrationSession', 'calibrationDraft', 'mqttSettings', 'sourceMode'].indexOf(method) >= 0 && !(method === 'calibrationSession' && data && data.enabled === false)) {
+    if (!versionCompatible && ['start', 'autostart', 'handover', 'hdmiPiccap', 'hdmiPiccapDelay', 'piccapHistogramWait', 'settings', 'blackBarDetection', 'testConnection', 'calibration', 'calibrationSession', 'calibrationDraft', 'mqttSettings', 'sourceMode'].indexOf(method) >= 0 && !(method === 'calibrationSession' && data && data.enabled === false)) {
         done({
             returnValue: false,
             errorText: 'App and service versions do not match. Finish the update first.'
         });
         return;
     }
-    if (['start', 'stop', 'autostart', 'handover', 'settings', 'blackBarDetection', 'testConnection', 'calibration'].indexOf(method) >= 0) clearActionError();
+    if (['start', 'stop', 'autostart', 'handover', 'hdmiPiccap', 'hdmiPiccapDelay', 'piccapHistogramWait', 'settings', 'blackBarDetection', 'testConnection', 'calibration'].indexOf(method) >= 0) clearActionError();
     callUri('luna://org.webosbrew.histogramhyperion.service/' + method, function(result) {
         if (method !== 'status' && result.returnValue === false) showActionError(result.errorText || 'The action failed.');
         done(result);
@@ -201,6 +201,7 @@ function display(result) {
     handover.disabled = !result.piccapInstalled;
     handover.setAttribute('aria-checked', String(!!result.piccapHandover));
     handover.textContent = result.piccapInstalled ? 'Auto PicCap: ' + (result.piccapHandover ? 'On' : 'Off') : 'Auto PicCap: Not installed';
+    showHdmiInputs(result);
     if (typeof result.autostart === 'boolean') {
         var toggle = document.getElementById('autostart');
         toggle.setAttribute('aria-checked', String(result.autostart));
@@ -358,6 +359,81 @@ document.getElementById('autostart').onclick = function() {
     }
     save();
 };
+
+function hdmiEnabled(result, input) {
+    return Array.isArray(result.hdmiPiccap) && result.hdmiPiccap.indexOf(input) >= 0;
+}
+
+// An enabled input can always be switched off; enabling needs PicCap.
+function hdmiDisabled(result, input) {
+    return !hdmiEnabled(result, input) && !result.piccapInstalled;
+}
+
+// Delay buttons: id, status field, Luna method, label, steps, default.
+// A function declaration, because the first status reply can arrive while
+// app.js is still loading, before a var below this point is assigned.
+function hdmiDelayList() {
+    return [
+    {id: 'hdmiDelay', field: 'hdmiPiccapDelayMs', method: 'hdmiPiccapDelay', label: 'PicCap delay on HDMI: ',
+        steps: [0, 1000, 2000, 3000, 4000, 5000, 6000, 8000, 10000, 15000], fallback: 2000},
+    {id: 'histogramWait', field: 'piccapHistogramWaitMs', method: 'piccapHistogramWait', label: 'PicCap wait after histogram or DRM: ',
+        steps: [0, 5000, 10000, 12000, 15000, 20000, 25000, 30000], fallback: 20000}
+    ];
+}
+
+function showHdmiInputs(result) {
+    hdmiDelayList().forEach(function(d) {
+        if (typeof result[d.field] !== 'number') return;
+        var button = document.getElementById(d.id);
+        button.delayMs = result[d.field];
+        button.textContent = d.label + (result[d.field] / 1000) + ' s';
+    });
+    if (!Array.isArray(result.hdmiPiccap)) return;
+    for (var input = 1; input <= 4; input++) {
+        var button = document.getElementById('hdmi' + input),
+            enabled = hdmiEnabled(result, input);
+        if (!button.busy && !button.versionBlocked) button.disabled = hdmiDisabled(result, input);
+        button.setAttribute('aria-checked', String(enabled));
+        button.textContent = 'HDMI ' + input + ': ' + (enabled ? 'PicCap' : 'HyperDRM') + (result.foregroundHdmi === input ? ' (on screen)' : '');
+    }
+}
+
+// Each press moves to the next delay step and wraps to 0 after the last one.
+hdmiDelayList().forEach(function(d) {
+    document.getElementById(d.id).onclick = function() {
+        var button = this, current = typeof button.delayMs === 'number' ? button.delayMs : d.fallback, next = d.steps[0];
+        if (button.disabled) return;
+        for (var i = 0; i < d.steps.length; i++)
+            if (d.steps[i] > current) {
+                next = d.steps[i];
+                break;
+            }
+        button.busy = button.disabled = true;
+        call(d.method, function(r) {
+            button.busy = button.disabled = false;
+            if (r.returnValue === false) showActionError(r.errorText);
+            call('status', display);
+        }, {
+            delayMs: next
+        });
+    };
+});
+
+[1, 2, 3, 4].forEach(function(input) {
+    document.getElementById('hdmi' + input).onclick = function() {
+        var button = this;
+        if (button.disabled) return;
+        button.busy = button.disabled = true;
+        call('hdmiPiccap', function(r) {
+            button.busy = button.disabled = false;
+            if (r.returnValue === false) showActionError(r.errorText);
+            call('status', display);
+        }, {
+            input: input,
+            enabled: button.getAttribute('aria-checked') !== 'true'
+        });
+    };
+});
 
 document.getElementById('handover').onclick = function() {
     var button = this;
@@ -531,6 +607,6 @@ document.getElementById('geometry').onclick = function() {
     }
     showProfile();
 };
-setupRemoteNavigation(['overviewTab', 'receiverTab', 'calibrationTab', 'reloadService', 'grantRoot', 'start', 'stop', 'refresh', 'autostart', 'handover', 'sourceMode', 'calibrationShortcut', 'receiver', 'output', 'hostField', 'portField', 'piccapPortField', 'captureIntervalField', 'blackCutoffField', 'tokenField', 'clearToken', 'saveTarget', 'testConnection', 'blackBarDetection', 'colorMode', 'sceneCuts', 'mqttEnabled', 'mqttHostField', 'mqttPortField', 'mqttUserField', 'mqttPasswordField', 'mqttClearPassword', 'mqttSave', 'mqttRestoreRoot', 'calibrateOverlap', 'calibrate', 'validateCalibration', 'profile', 'saveProfile', 'editProfile', 'geometry', 'customProfileField', 'cancelCalibration'].map(function(id) {
+setupRemoteNavigation(['overviewTab', 'receiverTab', 'calibrationTab', 'reloadService', 'grantRoot', 'start', 'stop', 'refresh', 'autostart', 'handover', 'sourceMode', 'hdmi1', 'hdmi2', 'hdmi3', 'hdmi4', 'hdmiDelay', 'histogramWait', 'calibrationShortcut', 'receiver', 'output', 'hostField', 'portField', 'piccapPortField', 'captureIntervalField', 'blackCutoffField', 'tokenField', 'clearToken', 'saveTarget', 'testConnection', 'blackBarDetection', 'colorMode', 'sceneCuts', 'mqttEnabled', 'mqttHostField', 'mqttPortField', 'mqttUserField', 'mqttPasswordField', 'mqttClearPassword', 'mqttSave', 'mqttRestoreRoot', 'calibrateOverlap', 'calibrate', 'validateCalibration', 'profile', 'saveProfile', 'editProfile', 'geometry', 'customProfileField', 'cancelCalibration'].map(function(id) {
     return document.getElementById(id);
 }).filter(Boolean), document, window);

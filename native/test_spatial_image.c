@@ -34,9 +34,17 @@ static void test_g4_overlap(void) {
     }
     assert(spatial_edge_response(own_regions, plane, 16, &response, 1));
     assert(pixel(plane, .02, .25)[0] > 40 && pixel(plane, .25, .02)[0] <= 17);
-    char *raw = spatial_rgb_command_format(plane, 149, 1500, "");
-    assert(raw && strstr(raw, "\"format\":\"\""));
-    free(raw);
+    char *hyperion = spatial_rgb_command_with_format(plane, 149, 1500, false);
+    char *hyperhdr = spatial_rgb_command(plane, 149, 1500);
+    assert(hyperion && hyperhdr);
+    assert(!strstr(hyperion, "\"format\":"));
+    const char *format = strstr(hyperhdr, "\"format\":\"rgb\",");
+    assert(format);
+    size_t prefix = (size_t)(format - hyperhdr);
+    assert(!memcmp(hyperhdr, hyperion, prefix));
+    assert(!strcmp(format + strlen("\"format\":\"rgb\","), hyperion + prefix));
+    free(hyperion);
+    free(hyperhdr);
     memcpy(response, g4_response, sizeof(response));
     assert(spatial_edge_response(measured, plane, 16, &response, 2));
     assert(pixel(plane, .02, .25)[0] > 40);
